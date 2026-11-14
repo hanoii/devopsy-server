@@ -956,7 +956,7 @@ main() {
   # What devopsy sets up itself (daemon.json, the socket buffers, the release
   # root and Docker's wait for it, the metadata firewall) runs from the
   # operator's machine, which asks before it changes what someone set.
-  log "done" "next, devopsy's own setup, from your machine:" "\$ devopsy @$DEVOPSY_SERVER_USER@<server>: --server-setup"
+  log "done" "next, devopsy's own setup, from the operator's machine:" "\$ devopsy @$DEVOPSY_SERVER_USER@<server>: --server-setup"
 }
 
 main "$@"

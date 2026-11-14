@@ -45,9 +45,9 @@ passwordauthentication` says `no`.
 The `docker` group is root through Docker, and the deploy user is in it,
 so whoever holds one of its keys has the server. The deploy user got
 root's authorized keys at setup. `devopsy @<server> --ssh-keys` lists,
-adds and removes its keys from your machine. A machine's key (CI) gets
-`add --restricted`, which allows commands only and no shell (devopsy-cli's
-[Keys on a
+adds and removes its keys from the operator's machine (the laptop or CI
+job that runs devopsy). A machine's key (CI) gets `add --restricted`,
+which allows commands only and no shell (devopsy-cli's [Keys on a
 server](https://github.com/hanoii/devopsy-cli/blob/main/docs/servers.md#keys-on-a-server)).
 
 The server holds no clone, URL or deploy key of your repository. Releases
@@ -74,7 +74,7 @@ devopsy's `--server-setup` sets, keeps containers running during the
 upgrade.
 
 The deploy user owns `devopsy`, so `devopsy @<server> --upgrade` upgrades
-it from your machine, without root (`--upgrade vX.Y.Z` for a given
+it from the operator's machine, without root (`--upgrade vX.Y.Z` for a given
 release). A rerun of setup upgrades it to the latest. Commands refuse a
 server whose devopsy is too old for yours, and say why.
 
