@@ -5,8 +5,8 @@ server: to see what it changes, to set up another distribution, or to put
 them in your own tooling. The commands use the default settings, and
 optional ones are marked. Unlike the script they are not idempotent, but
 running `setup.sh` later takes their result over. What devopsy sets up
-itself is not here: its two setups, run from your machine, are at the
-[end](#then-devopsy).
+itself is not here: its two setups, run from the operator's machine (the
+laptop or CI job that runs devopsy), are at the [end](#then-devopsy).
 
 ## base
 
@@ -147,7 +147,7 @@ devopsy --version`.
 
 ## Then devopsy
 
-devopsy sets up the rest itself, from your machine, as the deploy user,
+devopsy sets up the rest itself, from the operator's machine, as the deploy user,
 with devopsy-cli's
 [`--server-setup`](https://github.com/hanoii/devopsy-cli/blob/main/docs/servers.md#--server-setup)
 (Docker's `daemon.json` and the release root among what it sets). It is
