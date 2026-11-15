@@ -267,7 +267,7 @@ test_one() {
   grep -qF 'automatically (unattended-upgrades)? [Y/n] ' "$out/$name.second" || fail "the second run did not offer the saved upgrades"
   grep -qF 'like 04:00, or never [never]: ' "$out/$name.second" || fail "the second run did not offer the saved reboot time"
   grep -qF 'kdump reserves for a crash kernel? [Y/n] ' "$out/$name.second" || fail "the second run did not offer the saved kdump"
-  grep -qF 'through, like http://proxy.example.com:3128, or none [none]: ' "$out/$name.second" || fail "the second run did not offer the saved proxy"
+  grep -qF 'HTTP proxy, its address, like http://proxy.example.com:3128, or none [none]: ' "$out/$name.second" || fail "the second run did not offer the saved proxy"
   # The hosts to reach directly only while a proxy is set.
   if grep -F 'without the proxy' "$out/$name.second"; then fail "the second run asked for the hosts to reach directly with no proxy"; fi
   if grep -F 'deploy user' "$out/$name.second"; then fail "the second run asked for the deploy user again"; fi
@@ -481,6 +481,18 @@ proxy_finished_and_kept() {
   step_alone proxy "${set[@]}"
   got=$(x docker info --format '{{.HTTPSProxy}}')
   [ "$got" = "$p" ] || failed+=("the run after one cut once the drop-in was written left Docker without the proxy ('$got')")
+
+  # The same where stat writes its fraction after a comma (a server in
+  # es_ES): the drop-in's change is still read.
+  echo "== $base: a proxy, after a run cut once Docker's drop-in was written, stat in a comma's locale"
+  x sh -c "echo '# changed' >>$dropin"
+  again
+  before=$(x systemctl show -p InvocationID --value docker)
+  # shellcheck disable=SC2016 # expanded in the container
+  x env "${set[@]}" bash -c 'source <(sed "\$d" /src/setup.sh) && load_settings && stat() { command stat "$@" | tr . ,; } && docker_proxy_apply' >"$log" 2>&1 || true
+  if grep -F 'integer expected' "$log"; then failed+=("stat's comma broke the comparison of Docker's start with the drop-in's change"); fi
+  [ "$(x systemctl show -p InvocationID --value docker)" != "$before" ] || failed+=("a drop-in changed after Docker's start, stat writing a comma, did not restart Docker")
+  step_alone proxy "${set[@]}"
 
   # The same the other way: none cut once the drop-in was removed leaves
   # Docker running with no proxy after the next run.

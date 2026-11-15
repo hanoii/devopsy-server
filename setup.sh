@@ -404,7 +404,7 @@ ask_settings() {
         ask_on "$key" "keep the memory kdump reserves for a crash kernel?"
         continue
         ;;
-      DEVOPSY_SERVER_PROXY) question="the HTTP proxy this server reaches the Internet through, like http://proxy.example.com:3128, or none" ;;
+      DEVOPSY_SERVER_PROXY) question="if this server reaches the Internet only through an HTTP proxy, its address, like http://proxy.example.com:3128, or none" ;;
       DEVOPSY_SERVER_NO_PROXY)
         [ -n "$DEVOPSY_SERVER_PROXY" ] || continue
         question="hosts to reach without the proxy, beyond localhost, comma separated, or none"
@@ -705,15 +705,16 @@ docker_proxy_apply() {
   systemctl is-active --quiet docker 2>/dev/null || return 0
   # In microseconds: a drop-in written in the second Docker started is
   # common (a run right after a restart), and seconds would read it as
-  # read already.
+  # read already. In the C locale, and either separator taken out: stat
+  # writes the fraction after the locale's (a comma in es_ES).
   started=$(systemctl show -p ActiveEnterTimestamp --value --timestamp=us+utc docker 2>/dev/null) || return 0
-  started=$(date -d "$started" +%s%6N 2>/dev/null) || return 0
+  started=$(LC_ALL=C date -d "$started" +%s%6N 2>/dev/null) || return 0
   if [ -e "$PROXY_DOCKER" ]; then
-    changed=$(stat -c %.6Y "$PROXY_DOCKER")
+    changed=$(LC_ALL=C stat -c %.6Y "$PROXY_DOCKER")
   else
-    changed=$(stat -c %.6Y "$(dirname "$PROXY_DOCKER")" 2>/dev/null) || return 0
+    changed=$(LC_ALL=C stat -c %.6Y "$(dirname "$PROXY_DOCKER")" 2>/dev/null) || return 0
   fi
-  changed=${changed/./}
+  changed=${changed/[.,]/}
   [ "$changed" -gt "$started" ] || return 0
   docker_restart_for_proxy
 }
