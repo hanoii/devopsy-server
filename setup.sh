@@ -238,21 +238,40 @@ default_setting() {
 
 # proxy_detected: the proxy this run has (https_proxy, else http_proxy,
 # either case), which a curl | bash behind one needed; none where it is
-# no proxy the setting takes: a default nobody chose never stops a run.
+# no proxy the setting takes, said (a login masked): a default nobody chose
+# never stops a run, and a cloud-init run would otherwise set none without
+# a word.
 proxy_detected() {
   local p=${https_proxy:-${HTTPS_PROXY:-${http_proxy:-${HTTP_PROXY:-}}}}
   p=${p%/}
-  [ -n "$(check_setting DEVOPSY_SERVER_PROXY "$p")" ] || printf '%s\n' "$p"
+  if [ -z "$(check_setting DEVOPSY_SERVER_PROXY "$p")" ]; then
+    printf '%s\n' "$p"
+  else
+    warn "this run's proxy, $(mask_login "$p"), is no proxy DEVOPSY_SERVER_PROXY takes (http:// with no login), so it defaults to none"
+  fi
 }
 
-# no_proxy_detected: the run's no_proxy without loopback, which every
-# list starts with (proxy_list); none where the setting takes no such list.
+# no_proxy_detected: the run's no_proxy, else the login environment's (an
+# admin's, which a run under sudo or cloud-init lacks), without loopback,
+# which every list starts with (proxy_list); none where the setting takes
+# no such list. Split by its commas alone: an entry may be *, which a
+# word split would glob.
 no_proxy_detected() {
-  local list=${no_proxy:-${NO_PROXY:-}} h out=''
-  for h in ${list//,/ }; do
-    case $h in localhost | 127.0.0.1 | ::1) ;; *) out+=${out:+,}$h ;; esac
+  local list=${no_proxy:-${NO_PROXY:-}} h out='' hosts=()
+  if [ -z "$list" ]; then
+    list=$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\(no_proxy\|NO_PROXY\)=["'\'']\{0,1\}\([^"'\'']*\).*/\3/p' /etc/environment 2>/dev/null) || list=
+    list=${list%%$'\n'*}
+  fi
+  IFS=, read -ra hosts <<<"$list"
+  for h in "${hosts[@]}"; do
+    case $h in '' | localhost | 127.0.0.1 | ::1) ;; *) out+=${out:+,}$h ;; esac
   done
   [ -n "$(check_setting DEVOPSY_SERVER_NO_PROXY "$out")" ] || printf '%s\n' "$out"
+}
+
+# mask_login <url>: the URL with a login in it shown as ***.
+mask_login() {
+  printf '%s' "$1" | sed 's#//[^@/]*@#//***@#'
 }
 
 # deploy_user: the server's deploy user once it exists, the saved one;
@@ -406,17 +425,18 @@ save_settings() {
   chmod 600 "$CONFIG_FILE"
 }
 
-# Writes stdin to $1 only if the content differs. Returns 1 when unchanged, so
-# callers can restart a service only when needed.
+# Writes stdin to $1 only if the content differs, with mode $2 and owner
+# $3 (root's otherwise). Returns 1 when unchanged, so callers can restart a
+# service only when needed.
 write_file() {
-  local file=$1 mode=${2:-644} tmp
+  local file=$1 mode=${2:-644} owner=${3:-} tmp
   tmp=$(mktemp)
   cat >"$tmp"
   if [ -f "$file" ] && cmp -s "$tmp" "$file"; then
     rm -f "$tmp"
     return 1
   fi
-  install -D -m "$mode" "$tmp" "$file"
+  install -D -m "$mode" ${owner:+-o "$owner" -g "$owner"} "$tmp" "$file"
   rm -f "$tmp"
   log "wrote $file"
 }
@@ -484,83 +504,112 @@ proxy_export() {
 # run's installs and unattended upgrades, which run with no proxy in their
 # environment; Docker's daemon, for its pulls; the login environment, for
 # SSH sessions (devopsy --upgrade from the operator's machine); and the
-# deploy user's Docker client, for every container and build it makes
-# (proxy_client, again in the user step once the user exists).
+# deploy user's Docker client, for every container and build it makes.
+# The user step runs it again (proxy_apply), for the client once the user
+# and jq are there.
 # The apt file says the places are setup.sh's: written first and removed
 # last, so a run cut anywhere is finished by the next, and none removes
 # only what setup.sh owns. Without it, a place holding another proxy (an
-# admin's) leaves every place as it is, warned, on every run until that
-# value is the setting or goes; the same proxy is taken over.
+# admin's, Docker's daemon included) leaves every place as it is, warned,
+# on every run until that value is the setting or goes; the same proxy is
+# taken over.
 step_proxy() {
+  proxy_apply
+}
+
+proxy_apply() {
+  local taken=0
   if [ -z "$DEVOPSY_SERVER_PROXY" ]; then
     [ -f "$PROXY_APT" ] || return 0
     log "taking the proxy out (DEVOPSY_SERVER_PROXY=none)"
     proxy_environment
     proxy_client
-    if [ -e "$PROXY_DOCKER" ]; then
-      remove_file "$PROXY_DOCKER"
-      docker_restart_for_proxy
-    fi
-    remove_file "$PROXY_APT"
+    remove_file "$PROXY_DOCKER"
+    docker_proxy_apply
+    # Kept while Docker still runs with the proxy, so the next run says
+    # and finishes it.
+    [ -n "$proxy_restart_left" ] || remove_file "$PROXY_APT"
     return 0
   fi
-  if [ ! -f "$PROXY_APT" ] && ! proxy_taken_over; then
-    return 0
+  if [ ! -f "$PROXY_APT" ]; then
+    proxy_taken_over || taken=$?
+    [ "$taken" = 0 ] || return 0
   fi
   proxy_apt | write_file "$PROXY_APT" || true
   proxy_environment
   proxy_client
-  if proxy_docker | write_file "$PROXY_DOCKER"; then
-    docker_restart_for_proxy
-  fi
+  proxy_docker | write_file "$PROXY_DOCKER" || true
+  docker_proxy_apply
 }
 
-# proxy_taken_over: whether the places hold no other proxy than the
-# setting, saying each that does; none set is none taken.
+# proxy_taken_over: whether every value the places hold is the setting,
+# saying each that is not (exit 1); exit 2, saying nothing, while the
+# client's config cannot be read yet (no jq before the base step: the user
+# step decides).
 proxy_taken_over() {
-  local place value other=''
+  local place value other='' later=''
   while IFS='|' read -r place value; do
-    [ -n "$value" ] || continue
+    if [ "$value" = '?' ]; then
+      later=1
+      continue
+    fi
     value=${value%/}
-    [ "$value" != "$DEVOPSY_SERVER_PROXY" ] || continue
-    # A login in it stays out of the log.
-    warn "$place has another proxy, $(printf '%s' "$value" | sed 's#//[^@/]*@#//***@#'), so setup.sh leaves every place's proxy as it is" \
+    [ -n "$value" ] && [ "$value" != "$DEVOPSY_SERVER_PROXY" ] || continue
+    warn "$place has another proxy, $(mask_login "$value"), so setup.sh leaves every place's proxy as it is" \
       "it takes them over once that is $DEVOPSY_SERVER_PROXY, or gone"
     other=1
   done < <(proxy_places)
-  [ -z "$other" ]
+  [ -z "$other" ] || return 1
+  [ -z "$later" ] || return 2
 }
 
-# proxy_places: each place's proxy as it is now, one "place|value" line
-# each, a value empty where none is set: apt's as it reads its
-# configuration, the login environment's, the deploy user's client's (a
-# match in its text: no jq before the base step). Each read whole, its
-# first value taken, never a pipe into head, which fails under pipefail.
+# proxy_places: every proxy each place holds, one "place|value" line each:
+# apt's as it reads its configuration (a host's own DIRECT aside), the
+# login environment's, the client's for this daemon (proxies.default, by
+# jq; "?" while jq is not there), and Docker's daemon's as it runs (for
+# https: registries are), wherever an admin set it (daemon.json, a drop-in
+# of their own, a flag). Each read whole, never a pipe into grep or head,
+# which fail under pipefail.
 proxy_places() {
   local value file
   value=$(apt-config dump 2>/dev/null) || value=
-  value=$(sed -n 's/^Acquire::https\{0,1\}::Proxy "\(.*\)";$/\1/p' <<<"$value")
-  printf 'apt|%s\n' "${value%%$'\n'*}"
-  value=$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\(https\{0,1\}_proxy\|HTTPS\{0,1\}_PROXY\)=["'\'']\{0,1\}\([^"'\'']*\).*/\3/p' /etc/environment 2>/dev/null) || value=
-  printf '/etc/environment|%s\n' "${value%%$'\n'*}"
+  sed -n 's/^Acquire::https\{0,1\}::Proxy "\(.*\)";$/apt|\1/p' <<<"$value" | sed '/^apt|\(DIRECT\)\{0,1\}$/d'
+  sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\(https\{0,1\}_proxy\|HTTPS\{0,1\}_PROXY\)=["'\'']\{0,1\}\([^"'\'']*\).*/\/etc\/environment|\3/p' /etc/environment 2>/dev/null || true
   if id "$DEVOPSY_SERVER_USER" >/dev/null 2>&1; then
     file=$(getent passwd "$DEVOPSY_SERVER_USER" | cut -d: -f6)/.docker/config.json
-    value=$(sed -n 's/.*"https\{0,1\}Proxy"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$file" 2>/dev/null) || value=
-    printf '%s|%s\n' "$file" "${value%%$'\n'*}"
+    if [ -s "$file" ]; then
+      if command -v jq >/dev/null; then
+        jq -r --arg f "$file" '.proxies.default // {} | (.httpProxy, .httpsProxy) // empty | "\($f)|\(.)"' "$file" 2>/dev/null || true
+      else
+        printf '%s|?\n' "$file"
+      fi
+    fi
+  fi
+  if systemctl is-active --quiet docker 2>/dev/null; then
+    value=$(docker info --format '{{.HTTPSProxy}}' 2>/dev/null) || value=
+    printf "Docker's daemon|%s\n" "$value"
   fi
 }
 
-# proxy_apt: apt's file, the proxy for both schemes, and each plain host
-# name of DEVOPSY_SERVER_NO_PROXY direct: apt reads no no_proxy once a
-# proxy is configured.
+# proxy_direct: DEVOPSY_SERVER_NO_PROXY's host names and addresses, one a
+# line, as apt takes them (a host at a time, never a range, a .domain, an
+# IPv6 address or *): split by its commas alone, so * is never globbed.
+proxy_direct() {
+  local h hosts=()
+  IFS=, read -ra hosts <<<"$DEVOPSY_SERVER_NO_PROXY"
+  for h in "${hosts[@]}"; do
+    case $h in '' | */* | .* | *[*:]*) ;; *) printf '%s\n' "$h" ;; esac
+  done
+}
+
+# proxy_apt: apt's file, the proxy for both schemes and proxy_direct's
+# hosts direct: apt reads no no_proxy once a proxy is configured.
 proxy_apt() {
   local h p=$DEVOPSY_SERVER_PROXY
   printf 'Acquire::http::Proxy "%s";\nAcquire::https::Proxy "%s";\n' "$p" "$p"
-  for h in ${DEVOPSY_SERVER_NO_PROXY//,/ }; do
-    if [[ $h =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$ ]] && ! [[ $h =~ ^[0-9.]+$ ]]; then
-      printf 'Acquire::http::Proxy::%s "DIRECT";\nAcquire::https::Proxy::%s "DIRECT";\n' "$h" "$h"
-    fi
-  done
+  while IFS= read -r h; do
+    printf 'Acquire::http::Proxy::%s "DIRECT";\nAcquire::https::Proxy::%s "DIRECT";\n' "$h" "$h"
+  done < <(proxy_direct)
 }
 
 # proxy_docker: the drop-in for Docker's daemon; daemon.json's proxies,
@@ -591,9 +640,11 @@ proxy_environment() {
 # proxy_client: the deploy user's Docker client, proxies.default in its
 # config.json, which Docker gives every container and build that user
 # makes, merged with jq, the file's other keys kept (registry logins,
-# another daemon's proxies); none takes the three out. Nothing until the
-# user and jq are there: the user step calls it again. Containers made
-# before keep their old values until recreated.
+# another daemon's proxies); none takes the three out. Compared as JSON:
+# Docker rewrites the file in its own indentation (a docker login), which
+# is no change. Nothing until the user and jq are there: the user step
+# runs the proxy again. Containers made before keep their old values
+# until recreated.
 proxy_client() {
   local home file new
   id "$DEVOPSY_SERVER_USER" >/dev/null 2>&1 && command -v jq >/dev/null || return 0
@@ -612,26 +663,52 @@ proxy_client() {
       | if .proxies == {} then del(.proxies) else . end else . end' "$file" 2>&1) ||
       { warn "$file is no JSON setup.sh can read, so its proxy stays" "$new"; return 0; }
   fi
-  if printf '%s\n' "$new" | write_file "$file" 600; then
-    if [ -n "$(docker ps -q 2>/dev/null)" ]; then
-      log "containers made before keep their old proxy until recreated" \
-        "each environment's, from the operator's machine:" '$ devopsy @<environment> up -d --force-recreate'
-    fi
+  if [ -s "$file" ] && [ "$(jq -S . "$file" 2>/dev/null)" = "$(jq -S . <<<"$new")" ]; then
+    return 0
   fi
-  chown "$DEVOPSY_SERVER_USER:" "$file"
+  if printf '%s\n' "$new" | write_file "$file" 600 "$DEVOPSY_SERVER_USER" && [ -n "$(docker ps -q 2>/dev/null)" ]; then
+    log "containers made before keep their old proxy until recreated" \
+      "each environment's, from the operator's machine:" '$ devopsy @<environment> up -d --force-recreate'
+  fi
 }
 
-# docker_restart_for_proxy: Docker reads its proxy when it starts. Before
-# Docker is installed the drop-in is there for its first start; a running
-# Docker restarts only where that keeps its containers (live-restore, which
-# devopsy's --server-setup sets) or none runs, its configuration checked
-# first: otherwise it is said, and docker_proxy_check says it again on every
-# run until Docker runs with it.
+# docker_proxy_apply: Docker's daemon on the proxy its unit gives it, on
+# every run and both ways, never only in the run that changed a file:
+# systemd reloaded when files changed under it (NeedDaemonReload), Docker
+# restarted when the proxy its unit gives differs from the one its process
+# runs with, under docker_restart_for_proxy's rule. So a run cut anywhere,
+# or a restart left for later, is finished by the next. Before Docker is
+# installed the drop-in is there for its first start.
+docker_proxy_apply() {
+  if [ "$(systemctl show -p NeedDaemonReload --value docker 2>/dev/null)" = yes ]; then
+    systemctl daemon-reload
+  fi
+  systemctl is-active --quiet docker 2>/dev/null || return 0
+  [ "$(docker_unit_proxy)" != "$(docker_running_proxy)" ] || return 0
+  docker_restart_for_proxy
+}
+
+# docker_unit_proxy and docker_running_proxy: the three proxy variables, a
+# line each, sorted, as Docker's unit gives them and as its process has
+# them.
+docker_unit_proxy() {
+  systemctl show -p Environment --value docker 2>/dev/null | tr ' ' '\n' |
+    sed -n '/^\(HTTP_PROXY\|HTTPS_PROXY\|NO_PROXY\)=/p' | sort
+}
+docker_running_proxy() {
+  local pid
+  pid=$(systemctl show -p MainPID --value docker 2>/dev/null) || return 0
+  [ -r "/proc/$pid/environ" ] || return 0
+  tr '\0' '\n' <"/proc/$pid/environ" | sed -n '/^\(HTTP_PROXY\|HTTPS_PROXY\|NO_PROXY\)=/p' | sort
+}
+
+# docker_restart_for_proxy: a restart only where it keeps the containers
+# running (live-restore, which devopsy's --server-setup sets) or none runs,
+# Docker's configuration checked first; otherwise said, and the next run
+# (docker_proxy_apply) says it again until Docker runs with its proxy.
 proxy_restart_left=
 docker_restart_for_proxy() {
   local out
-  systemctl daemon-reload
-  systemctl is-active --quiet docker 2>/dev/null || return 0
   if [ "$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null)" != true ] && [ -n "$(docker ps -q 2>/dev/null)" ]; then
     proxy_restart_left=1
     warn "Docker's pulls keep their old proxy until Docker restarts" \
@@ -649,16 +726,15 @@ docker_restart_for_proxy() {
 
 # docker_proxy_check: the proxy Docker's daemon runs with, against the
 # setting: what sets another one over the drop-in (daemon.json's proxies,
-# another drop-in, a flag) or a restart not done yet is said, never
-# changed, on every run until they agree.
+# another drop-in, a flag) is said, never changed, on every run until they
+# agree. A restart left for later says its own.
 docker_proxy_check() {
   local running
   [ -n "$DEVOPSY_SERVER_PROXY" ] && [ -f "$PROXY_DOCKER" ] && [ -z "$proxy_restart_left" ] || return 0
   running=$(docker info --format '{{.HTTPSProxy}}' 2>/dev/null) || return 0
   [ "${running%/}" != "$DEVOPSY_SERVER_PROXY" ] || return 0
   warn "Docker's pulls go through ${running:-no proxy}, not $DEVOPSY_SERVER_PROXY" \
-    "something sets it over $PROXY_DOCKER (daemon.json's proxies, another drop-in there, a flag), or Docker has not restarted since it changed:" \
-    '$ systemctl restart docker'
+    "something sets it over $PROXY_DOCKER: daemon.json's proxies, another drop-in there, or a flag"
 }
 
 step_base() {
@@ -1120,9 +1196,9 @@ step_user() {
   else
     warn "root has no authorized keys to copy" "add some to $keys to log in as $DEVOPSY_SERVER_USER"
   fi
-  # The client's proxy, which the proxy step could not write before the
-  # user existed. Only where the places are setup.sh's.
-  if [ -f "$PROXY_APT" ]; then proxy_client; fi
+  # The proxy again, for the client's config, which the proxy step could
+  # not write or judge before the user and jq were there.
+  proxy_apply
 }
 
 step_upgrades() {

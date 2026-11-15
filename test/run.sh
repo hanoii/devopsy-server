@@ -362,7 +362,7 @@ test_one() {
   swap_own_and_stand_in
   proxy_set_and_none
   proxy_daemon_place
-  proxy_cuts_and_kept
+  proxy_finished_and_kept
   echo "== $base: ok"
 }
 
@@ -377,14 +377,16 @@ proxy_set_and_none() {
   local set=(DEVOPSY_SERVER_USER=devopsy "DEVOPSY_SERVER_PROXY=$p" "DEVOPSY_SERVER_NO_PROXY=intranet.example.com,10.0.0.0/8")
   # The deploy user's client config with a registry's login, and another
   # proxy there (an admin's): every place is left as it is, warned.
-  x sh -c 'printf "%s\n" "{\"auths\":{\"registry.example.com\":{\"auth\":\"eA==\"}},\"proxies\":{\"default\":{\"httpsProxy\":\"http://other.example.com:8080\"}}}" >/home/devopsy/.docker/config.json && chown devopsy: /home/devopsy/.docker/config.json'
+  x sh -c 'printf "%s\n" "{\"auths\":{\"registry.example.com\":{\"auth\":\"dXNlcjpwYXNz\"}},\"proxies\":{\"default\":{\"httpsProxy\":\"http://other.example.com:8080\"}}}" >/home/devopsy/.docker/config.json && chown devopsy: /home/devopsy/.docker/config.json'
   echo "== $base: a proxy, with an admin's other one in the client's config"
   step_alone proxy "${set[@]}"
   grep -qF 'has another proxy, http://other.example.com:8080, so setup.sh leaves' "$log" || fail "another proxy was not said"
   if x test -e /etc/apt/apt.conf.d/90-devopsy-proxy; then fail "the proxy was taken over beside an admin's other one"; fi
 
   echo "== $base: a proxy, taken over"
-  x sh -c 'printf "%s\n" "{\"auths\":{\"registry.example.com\":{\"auth\":\"eA==\"}}}" >/home/devopsy/.docker/config.json'
+  # Docker's unit takes three starts a minute (StartLimitBurst).
+  x systemctl reset-failed docker
+  x sh -c 'printf "%s\n" "{\"auths\":{\"registry.example.com\":{\"auth\":\"dXNlcjpwYXNz\"}}}" >/home/devopsy/.docker/config.json'
   before=$(x systemctl show -p InvocationID --value docker)
   step_alone proxy "${set[@]}"
   x grep -qx "Acquire::https::Proxy \"$p\";" /etc/apt/apt.conf.d/90-devopsy-proxy || fail "apt has no proxy"
@@ -432,6 +434,7 @@ proxy_set_and_none() {
   if grep -F s3cret <<<"$env"; then fail "a proxy's login was shown back"; fi
 
   echo "== $base: none takes the proxy out"
+  x systemctl reset-failed docker
   before=$(x systemctl show -p InvocationID --value docker)
   step_alone proxy DEVOPSY_SERVER_USER=devopsy DEVOPSY_SERVER_PROXY= DEVOPSY_SERVER_NO_PROXY=
   for f in /etc/apt/apt.conf.d/90-devopsy-proxy /etc/systemd/system/docker.service.d/90-devopsy-proxy.conf; do
@@ -446,13 +449,13 @@ proxy_set_and_none() {
   rm -f "$log"
 }
 
-# proxy_cuts_and_kept: the proxy step after a run cut between Docker's
+# proxy_finished_and_kept: the proxy step after a run cut between Docker's
 # drop-in and its restart, either way, and what it keeps of an admin's;
 # after proxy_set_and_none, in test_one's scope (x, fail, step_alone, out,
-# name). Each check fails for a bug still there, all of them said at the
-# end rather than the first alone.
-proxy_cuts_and_kept() {
-  local p=http://proxy.example.com:3128 log=$out/$name.step bugs=() got b
+# name). Every check runs, and those that fail are said together at the
+# end.
+proxy_finished_and_kept() {
+  local p=http://proxy.example.com:3128 log=$out/$name.step failed=() got b
   local set=(DEVOPSY_SERVER_USER=devopsy "DEVOPSY_SERVER_PROXY=$p" DEVOPSY_SERVER_NO_PROXY=)
   local none=(DEVOPSY_SERVER_USER=devopsy DEVOPSY_SERVER_PROXY= DEVOPSY_SERVER_NO_PROXY=)
   local apt=/etc/apt/apt.conf.d/90-devopsy-proxy dropin=/etc/systemd/system/docker.service.d/90-devopsy-proxy.conf
@@ -461,21 +464,19 @@ proxy_cuts_and_kept() {
   # scenarios pass: the count starts again before each.
   again() { x systemctl reset-failed docker; }
 
-  # Bug: Docker restarts only in the run that wrote the drop-in, so a run
-  # cut after writing it leaves Docker without the proxy on every rerun,
-  # which only warns (and systemd was never reloaded, so the restart the
-  # warning names changes nothing either).
+  # A run cut once the drop-in was written is finished by the next:
+  # Docker restarted onto its unit's proxy, never only in the run that
+  # wrote it.
   echo "== $base: a proxy, after a run cut once Docker's drop-in was written"
   # shellcheck disable=SC2016 # expanded in the container
   x env "${set[@]}" bash -c 'source <(sed "\$d" /src/setup.sh) && { proxy_apt | write_file "$PROXY_APT"; } && { proxy_docker | write_file "$PROXY_DOCKER"; }' >/dev/null
   again
   step_alone proxy "${set[@]}"
   got=$(x docker info --format '{{.HTTPSProxy}}')
-  [ "$got" = "$p" ] || bugs+=("the run after one cut once the drop-in was written left Docker without the proxy ('$got')")
+  [ "$got" = "$p" ] || failed+=("the run after one cut once the drop-in was written left Docker without the proxy ('$got')")
 
-  # Bug: the same the other way: none cut once the drop-in was removed
-  # leaves Docker on the proxy, the next run removing the rest and saying
-  # nothing of it, nor any run after.
+  # The same the other way: none cut once the drop-in was removed leaves
+  # Docker running with no proxy after the next run.
   echo "== $base: none, after a run cut once Docker's drop-in was removed"
   again
   x sh -c 'systemctl daemon-reload && systemctl restart docker'
@@ -484,66 +485,64 @@ proxy_cuts_and_kept() {
   again
   step_alone proxy "${none[@]}"
   got=$(x docker info --format '{{.HTTPSProxy}}')
-  [ -z "$got" ] || bugs+=("none after a run cut once the drop-in was removed left Docker on the proxy ('$got')")
+  [ -z "$got" ] || failed+=("none after a run cut once the drop-in was removed left Docker on the proxy ('$got')")
   again
   x sh -c 'systemctl daemon-reload && systemctl restart docker'
 
-  # Bug: the client's config is compared as text, so one Docker rewrote
-  # with its own indentation (a docker login: tabs) is written again with
-  # the same values, and the log tells to recreate every container.
+  # The client's config is compared as JSON: Docker's own indentation (a
+  # docker login's tabs) with the same values is no change, and asks to
+  # recreate nothing.
   echo "== $base: a proxy, the client's config rewritten by Docker with the same values"
   again
   step_alone proxy "${set[@]}"
   x sh -c "jq --tab . $config >/tmp/config.json && cat /tmp/config.json >$config && rm /tmp/config.json"
   again
   step_alone proxy "${set[@]}"
-  if grep -E 'wrote |until recreated' "$log"; then bugs+=("a client's config with the same values in Docker's own indentation was written again"); fi
+  if grep -E 'wrote |until recreated' "$log"; then failed+=("a client's config with the same values in Docker's own indentation was written again"); fi
   again
   step_alone proxy "${none[@]}"
 
-  # Bug: a place is read for its first proxy alone, so an admin's other
-  # proxy on a later line (https_proxy after an http_proxy that is the
-  # setting's) is taken over and replaced without a word.
+  # Every value a place holds counts: an admin's other https_proxy after an
+  # http_proxy that is the setting's keeps every place as it is.
   echo "== $base: a proxy, with an admin's other one for https alone"
   x cp -p /etc/environment /tmp/environment.before
   x sh -c "printf '%s\n' 'http_proxy=\"$p/\"' 'https_proxy=\"http://other.example.com:8080\"' >>/etc/environment"
   again
   step_alone proxy "${set[@]}"
-  if x test -e "$apt"; then bugs+=("an admin's other https_proxy in /etc/environment, after an http_proxy that is the setting's, was replaced"); fi
+  if x test -e "$apt"; then failed+=("an admin's other https_proxy in /etc/environment, after an http_proxy that is the setting's, was replaced"); fi
   again
   step_alone proxy "${none[@]}"
   x sh -c 'cat /tmp/environment.before >/etc/environment && rm /tmp/environment.before'
 
-  # Bug: the client's config is matched as text for any httpsProxy, so a
-  # proxy for another daemon (which the step keeps) reads as an admin's
-  # other proxy for this one, and nothing is ever set up.
+  # The client's config is read for this daemon's entry: a proxy for
+  # another daemon is kept and stops nothing.
   echo "== $base: a proxy, the client's config naming another daemon's"
   x sh -c "printf '%s\n' '{\"proxies\":{\"tcp://build.example.com:2376\":{\"httpsProxy\":\"http://other.example.com:8080\"}}}' >$config"
   again
   step_alone proxy "${set[@]}"
   # shellcheck disable=SC2016 # jq's own variables
   x jq -e --arg p "$p" '.proxies.default.httpsProxy == $p and .proxies["tcp://build.example.com:2376"].httpsProxy == "http://other.example.com:8080"' "$config" >/dev/null 2>&1 ||
-    bugs+=("another daemon's proxy in the client's config kept the proxy from being set up")
+    failed+=("another daemon's proxy in the client's config kept the proxy from being set up")
   again
   step_alone proxy "${none[@]}"
 
-  # Bug: the lists are split unquoted, so an entry with * (which the
-  # setting takes, and no_proxy=* is curl's word for no proxy at all)
-  # becomes the names of the files where setup.sh runs.
+  # The lists are split by their commas alone: an entry with * (which the
+  # setting takes) never becomes the names of the files where setup.sh
+  # runs.
   echo "== $base: a list with *, run in a directory with files"
   x sh -c 'mkdir -p /tmp/proxy-glob && touch /tmp/proxy-glob/notes.txt'
   # shellcheck disable=SC2016 # expanded in the container
   got=$(x env DEVOPSY_SERVER_USER=devopsy "DEVOPSY_SERVER_PROXY=$p" 'DEVOPSY_SERVER_NO_PROXY=*' bash -c 'cd /tmp/proxy-glob && source <(sed "\$d" /src/setup.sh) && proxy_apt')
-  if grep -F notes.txt <<<"$got"; then bugs+=("apt's file names a file of the directory setup.sh runs in as a host to reach directly"); fi
+  if grep -F notes.txt <<<"$got"; then failed+=("apt's file names a file of the directory setup.sh runs in as a host to reach directly"); fi
   # shellcheck disable=SC2016 # expanded in the container
   got=$(x env 'no_proxy=localhost,*' bash -c 'cd /tmp/proxy-glob && source <(sed "\$d" /src/setup.sh) && no_proxy_detected')
-  [ "$got" = '*' ] || bugs+=("the run's no_proxy=localhost,* is offered as '$got'")
+  [ "$got" = '*' ] || failed+=("the run's no_proxy=localhost,* is offered as '$got'")
   x rm -r /tmp/proxy-glob
 
   rm -f "$log"
-  if [ ${#bugs[@]} -gt 0 ]; then
-    for b in "${bugs[@]}"; do echo "FAIL: $b"; done
-    fail "the proxy step: ${#bugs[@]} failing"
+  if [ ${#failed[@]} -gt 0 ]; then
+    for b in "${failed[@]}"; do echo "FAIL: $b"; done
+    fail "the proxy step: ${#failed[@]} failing"
   fi
 }
 
@@ -552,13 +551,6 @@ proxy_cuts_and_kept() {
 # leaves every place as it is, warned, as another proxy in the other three
 # does; after the other proxy tests, in test_one's scope (x, fail,
 # step_alone, out, name).
-#
-# Bug: proxy_places reads apt, /etc/environment and the client's config
-# alone, so a daemon an admin proxied (that drop-in, or daemon.json) is
-# taken over: setup.sh writes the other three beside it and restarts Docker
-# for its own drop-in, which the admin's overrides (http-proxy.conf sorts
-# after 90-devopsy-proxy.conf), then warns on every run with a restart
-# that changes nothing.
 proxy_daemon_place() {
   local p=http://proxy.example.com:3128 log=$out/$name.step taken='' said=''
   local other=/etc/systemd/system/docker.service.d/http-proxy.conf
