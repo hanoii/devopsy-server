@@ -361,6 +361,7 @@ test_one() {
   swap_resized
   swap_own_and_stand_in
   proxy_set_and_none
+  proxy_daemon_place
   proxy_cuts_and_kept
   echo "== $base: ok"
 }
@@ -544,6 +545,36 @@ proxy_cuts_and_kept() {
     for b in "${bugs[@]}"; do echo "FAIL: $b"; done
     fail "the proxy step: ${#bugs[@]} failing"
   fi
+}
+
+# proxy_daemon_place: Docker's daemon is one of the proxy's four places, so
+# an admin's other proxy there (a drop-in of Docker's own documented name)
+# leaves every place as it is, warned, as another proxy in the other three
+# does; after the other proxy tests, in test_one's scope (x, fail,
+# step_alone, out, name).
+#
+# Bug: proxy_places reads apt, /etc/environment and the client's config
+# alone, so a daemon an admin proxied (that drop-in, or daemon.json) is
+# taken over: setup.sh writes the other three beside it and restarts Docker
+# for its own drop-in, which the admin's overrides (http-proxy.conf sorts
+# after 90-devopsy-proxy.conf), then warns on every run with a restart
+# that changes nothing.
+proxy_daemon_place() {
+  local p=http://proxy.example.com:3128 log=$out/$name.step taken='' said=''
+  local other=/etc/systemd/system/docker.service.d/http-proxy.conf
+  echo "== $base: a proxy, with an admin's other one in a drop-in of Docker's"
+  x systemctl reset-failed docker
+  x sh -c "printf '%s\n' '[Service]' 'Environment=\"HTTPS_PROXY=http://other.example.com:8080\"' >$other && systemctl daemon-reload && systemctl restart docker"
+  step_alone proxy DEVOPSY_SERVER_USER=devopsy "DEVOPSY_SERVER_PROXY=$p" DEVOPSY_SERVER_NO_PROXY=
+  if x test -e /etc/apt/apt.conf.d/90-devopsy-proxy; then taken=1; fi
+  if grep -qF 'another proxy, http://other.example.com:8080' "$log"; then said=1; fi
+  # Back to no proxy whatever the step did, for what runs after.
+  x systemctl reset-failed docker
+  step_alone proxy DEVOPSY_SERVER_USER=devopsy DEVOPSY_SERVER_PROXY= DEVOPSY_SERVER_NO_PROXY=
+  x sh -c "rm $other && systemctl daemon-reload && systemctl reset-failed docker && systemctl restart docker"
+  rm -f "$log"
+  [ -z "$taken" ] || fail "an admin's other proxy in a drop-in of Docker's was taken over"
+  [ -n "$said" ] || fail "an admin's other proxy in a drop-in of Docker's was not said"
 }
 
 # upgrades_off_and_on: no to whether to go on stops the run, a wrong answer
