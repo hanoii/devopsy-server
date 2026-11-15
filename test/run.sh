@@ -371,8 +371,8 @@ test_one() {
 # proxy_set_and_none: the proxy's four places, taken over, kept, left to
 # an admin's other proxy and taken out; in test_one's scope (x, fail,
 # step_alone, out, name), the server set up with --server-setup's
-# daemon.json (live-restore, and an admin's http-proxy, which wins over the
-# drop-in for http). Last: apt and the run's fetches cannot use the proxy
+# daemon.json (live-restore, and an admin's http-proxy, another proxy for
+# Docker's daemon). Last: apt and the run's fetches cannot use the proxy
 # the test names.
 proxy_set_and_none() {
   local p=http://proxy.example.com:3128 list='localhost,127.0.0.1,::1,intranet.example.com,10.0.0.0/8' log=$out/$name.step before env
@@ -384,6 +384,11 @@ proxy_set_and_none() {
   step_alone proxy "${set[@]}"
   grep -qF 'has another proxy, http://other.example.com:8080, so setup.sh leaves' "$log" || fail "another proxy was not said"
   if x test -e /etc/apt/apt.conf.d/90-devopsy-proxy; then fail "the proxy was taken over beside an admin's other one"; fi
+  # Docker's daemon has an admin's other proxy too, for http (server_setup's
+  # daemon.json), said with the rest; taken out by hand, for the takeover.
+  grep -qF "Docker's daemon has another proxy, http://proxy.example.com:8080" "$log" || fail "the daemon's other proxy was not said"
+  x sh -c 'jq "del(.proxies)" /etc/docker/daemon.json >/tmp/daemon.json && cat /tmp/daemon.json >/etc/docker/daemon.json && rm /tmp/daemon.json &&
+    systemctl reset-failed docker && systemctl restart docker'
 
   echo "== $base: a proxy, taken over"
   # Docker's unit takes three starts a minute (StartLimitBurst).
@@ -576,17 +581,9 @@ proxy_daemon_place() {
 # spaces is not dropped without a word; after the other proxy tests, in
 # test_one's scope (x, fail, step_alone, out, name). Every check runs, and
 # those that fail are said together at the end.
-# Both fail (the second review round's):
-# - systemctl show quotes a variable whose value has a * or a [
-#   ("NO_PROXY=localhost,127.0.0.1,::1,*.example.com"), so
-#   docker_unit_proxy's ^NO_PROXY= misses it, the unit's proxy never
-#   equals the process's, and every run restarts Docker (or, without
-#   live-restore under running containers, warns for a restart that would
-#   change nothing).
-# - no_proxy_detected gives none for a list check_setting refuses, and
-#   says nothing: no_proxy="localhost, intranet.example.com" (spaces after
-#   the commas, as curl takes them) defaults to none, and the takeover
-#   then replaces the admin's list with loopback alone.
+# systemctl show quotes a value with * or [, so Docker's restart goes by
+# time, never by comparing environments; a run's no_proxy with blanks
+# after its commas, as curl takes it, is trimmed, and a refused one said.
 proxy_list_as_systemd_shows_it() {
   local p=http://proxy.example.com:3128 log=$out/$name.step failed=() got before b list
   for list in '*.example.com' '[fd00::1]'; do
@@ -623,15 +620,9 @@ proxy_list_as_systemd_shows_it() {
 # from the user step; after the other proxy tests, in test_one's scope (x,
 # fail, step_alone, out, name). Every check runs, and those that fail are
 # said together at the end.
-# Both fail (the second review round's):
-# - docker_unit_proxy reads the unit's Environment= alone, and an
-#   EnvironmentFile= (which wins over it) gives the process another
-#   NO_PROXY, so the two never agree and every run restarts Docker, twice
-#   (the proxy step and the user step), with nothing said: docker info's
-#   HTTPSProxy is the setting's.
-# - step_user runs proxy_apply whole again, so what the proxy step said
-#   (Docker's restart left undone, another proxy in a place) is said a
-#   second time under user:.
+# An EnvironmentFile= is invisible to systemctl show, so Docker's restart
+# goes by time; the user step runs only what the proxy step deferred, so
+# nothing is said twice.
 proxy_unit_and_said_once() {
   local p=http://proxy.example.com:3128 log=$out/$name.step failed=() before b n
   local set=(DEVOPSY_SERVER_USER=devopsy "DEVOPSY_SERVER_PROXY=$p" DEVOPSY_SERVER_NO_PROXY=)

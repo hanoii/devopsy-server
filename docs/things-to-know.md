@@ -116,9 +116,9 @@ steps are the same by hand.
   until that one is the setting's or gone. The same proxy is taken over.
 - `none` takes out what the script set or took over, never a place it
   left to someone else's proxy.
-- Docker reads its proxy when it starts. Every run restarts it when the
-  proxy its unit gives differs from the one it runs with, both ways, but
-  only when that keeps the containers running (`live-restore`, which
+- Docker reads its proxy when it starts. Every run restarts it while it
+  started before the script's file last changed, both ways, but only
+  when that keeps the containers running (`live-restore`, which
   devopsy's `--server-setup` sets) or none runs; otherwise it warns, on
   every run until Docker restarts.
 - `proxies` in `daemon.json`, where someone set it, wins over the
