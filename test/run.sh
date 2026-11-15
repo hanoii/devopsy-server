@@ -382,11 +382,11 @@ proxy_set_and_none() {
   x sh -c 'printf "%s\n" "{\"auths\":{\"registry.example.com\":{\"auth\":\"dXNlcjpwYXNz\"}},\"proxies\":{\"default\":{\"httpsProxy\":\"http://other.example.com:8080\"}}}" >/home/devopsy/.docker/config.json && chown devopsy: /home/devopsy/.docker/config.json'
   echo "== $base: a proxy, with an admin's other one in the client's config"
   step_alone proxy "${set[@]}"
-  grep -qF 'has another proxy, http://other.example.com:8080, so setup.sh leaves' "$log" || fail "another proxy was not said"
+  grep -qF 'names another one, http://other.example.com:8080, so setup.sh leaves' "$log" || fail "another proxy was not said"
   if x test -e /etc/apt/apt.conf.d/90-devopsy-proxy; then fail "the proxy was taken over beside an admin's other one"; fi
   # Docker's daemon has an admin's other proxy too, for http (server_setup's
   # daemon.json), said with the rest; taken out by hand, for the takeover.
-  grep -qF "Docker's daemon has another proxy, http://proxy.example.com:8080" "$log" || fail "the daemon's other proxy was not said"
+  grep -qF "Docker's daemon names another one, http://proxy.example.com:8080" "$log" || fail "the daemon's other proxy was not said"
   x sh -c 'jq "del(.proxies)" /etc/docker/daemon.json >/tmp/daemon.json && cat /tmp/daemon.json >/etc/docker/daemon.json && rm /tmp/daemon.json &&
     systemctl reset-failed docker && systemctl restart docker'
 
@@ -431,7 +431,7 @@ proxy_set_and_none() {
   x env "${set[@]}" bash -c 'source <(sed "\$d" /src/setup.sh) && load_settings &&
     docker() { case $1 in info) echo false ;; ps) echo c0ffee ;; esac; } && systemctl() { [ "$1" != restart ] || echo RESTARTED; } &&
     docker_restart_for_proxy && echo "left=$proxy_restart_left"' >"$log" 2>&1
-  grep -qF "Docker's pulls keep their old proxy until Docker restarts" "$log" || fail "a restart left undone was not said: $(cat "$log")"
+  grep -qF "Docker's pulls keep the old one until Docker restarts" "$log" || fail "a restart left undone was not said: $(cat "$log")"
   if grep -qF RESTARTED "$log"; then fail "Docker was restarted with containers running and no live-restore"; fi
   grep -qx 'left=1' "$log" || fail "a restart left undone was not noted"
   # A login in the proxy's address is refused, and never shown back.
@@ -578,7 +578,7 @@ proxy_daemon_place() {
   x sh -c "printf '%s\n' '[Service]' 'Environment=\"HTTPS_PROXY=http://other.example.com:8080\"' >$other && systemctl daemon-reload && systemctl restart docker"
   step_alone proxy DEVOPSY_SERVER_USER=devopsy "DEVOPSY_SERVER_PROXY=$p" DEVOPSY_SERVER_NO_PROXY=
   if x test -e /etc/apt/apt.conf.d/90-devopsy-proxy; then taken=1; fi
-  if grep -qF 'another proxy, http://other.example.com:8080' "$log"; then said=1; fi
+  if grep -qF 'another one, http://other.example.com:8080' "$log"; then said=1; fi
   # Back to no proxy whatever the step did, for what runs after.
   x systemctl reset-failed docker
   step_alone proxy DEVOPSY_SERVER_USER=devopsy DEVOPSY_SERVER_PROXY= DEVOPSY_SERVER_NO_PROXY=
@@ -663,7 +663,7 @@ proxy_unit_and_said_once() {
     docker() { case "$*" in *LiveRestoreEnabled*) echo false ;; ps*) echo c0ffee ;; esac; } &&
     step_proxy && step_user' >"$log" 2>&1 || true
   cat "$log"
-  n=$(grep -c "keep their old proxy until Docker restarts" "$log" || true)
+  n=$(grep -c "keep the old one until Docker restarts" "$log" || true)
   [ "$n" = 1 ] || failed+=("a run said a restart it left undone $n times")
   x systemctl reset-failed docker
   step_alone proxy "${none[@]}"
@@ -674,7 +674,7 @@ proxy_unit_and_said_once() {
   # shellcheck disable=SC2016 # expanded in the container
   x env "${set[@]}" bash -c 'source <(sed "\$d" /src/setup.sh) && step_proxy && step_user' >"$log" 2>&1 || true
   cat "$log"
-  n=$(grep -c "has another proxy, http://other.example.com:8080" "$log" || true)
+  n=$(grep -c "names another one, http://other.example.com:8080" "$log" || true)
   [ "$n" = 1 ] || failed+=("a run said an admin's other proxy $n times")
   x sh -c 'cat /tmp/environment.before >/etc/environment && rm /tmp/environment.before'
 

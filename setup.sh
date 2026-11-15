@@ -533,7 +533,7 @@ proxy_apply() {
   local taken=0
   if [ -z "$DEVOPSY_SERVER_PROXY" ]; then
     [ -f "$PROXY_APT" ] || return 0
-    log "taking the proxy out (DEVOPSY_SERVER_PROXY=none)"
+    log "taking it out of apt, Docker, the logins and the deploy user's containers (DEVOPSY_SERVER_PROXY=none)"
     proxy_environment
     proxy_client
     remove_file "$PROXY_DOCKER"
@@ -569,7 +569,7 @@ proxy_taken_over() {
     fi
     value=${value%/}
     [ -n "$value" ] && [ "$value" != "$DEVOPSY_SERVER_PROXY" ] || continue
-    warn "$place has another proxy, $(mask_login "$value"), so setup.sh leaves every place's proxy as it is" \
+    warn "$place names another one, $(mask_login "$value"), so setup.sh leaves every place as it is" \
       "it takes them over once that is $DEVOPSY_SERVER_PROXY, or gone"
     other=1
   done < <(proxy_places)
@@ -728,7 +728,7 @@ docker_restart_for_proxy() {
   local out
   if [ "$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null)" != true ] && [ -n "$(docker ps -q 2>/dev/null)" ]; then
     proxy_restart_left=1
-    warn "Docker's pulls keep their old proxy until Docker restarts" \
+    warn "Docker's pulls keep the old one until Docker restarts" \
       "a restart now would stop the running containers (no live-restore)" '$ systemctl restart docker'
     return 0
   fi
@@ -737,7 +737,7 @@ docker_restart_for_proxy() {
     warn "Docker's configuration does not validate, so Docker runs on with its old proxy" "$out"
     return 0
   fi
-  log "restarting Docker, for its proxy"
+  log "restarting Docker, which reads it only when it starts"
   systemctl restart docker
 }
 
