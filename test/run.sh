@@ -364,6 +364,7 @@ test_one() {
   proxy_daemon_place
   proxy_finished_and_kept
   proxy_list_as_systemd_shows_it
+  proxy_unit_and_said_once
   echo "== $base: ok"
 }
 
@@ -613,6 +614,71 @@ proxy_list_as_systemd_shows_it() {
   if [ ${#failed[@]} -gt 0 ]; then
     for b in "${failed[@]}"; do echo "FAIL: $b"; done
     fail "the proxy's lists: ${#failed[@]} failing"
+  fi
+}
+
+# proxy_unit_and_said_once: a second run restarts nothing where an admin's
+# drop-in gives Docker a proxy variable by EnvironmentFile=, and a run says
+# a restart it leaves undone, or an admin's other proxy, once, not again
+# from the user step; after the other proxy tests, in test_one's scope (x,
+# fail, step_alone, out, name). Every check runs, and those that fail are
+# said together at the end.
+# Both fail (the second review round's):
+# - docker_unit_proxy reads the unit's Environment= alone, and an
+#   EnvironmentFile= (which wins over it) gives the process another
+#   NO_PROXY, so the two never agree and every run restarts Docker, twice
+#   (the proxy step and the user step), with nothing said: docker info's
+#   HTTPSProxy is the setting's.
+# - step_user runs proxy_apply whole again, so what the proxy step said
+#   (Docker's restart left undone, another proxy in a place) is said a
+#   second time under user:.
+proxy_unit_and_said_once() {
+  local p=http://proxy.example.com:3128 log=$out/$name.step failed=() before b n
+  local set=(DEVOPSY_SERVER_USER=devopsy "DEVOPSY_SERVER_PROXY=$p" DEVOPSY_SERVER_NO_PROXY=)
+  local none=(DEVOPSY_SERVER_USER=devopsy DEVOPSY_SERVER_PROXY= DEVOPSY_SERVER_NO_PROXY=)
+  local admin=/etc/systemd/system/docker.service.d/10-admin-env.conf
+
+  echo "== $base: a proxy, with an admin's EnvironmentFile= for Docker, again"
+  x sh -c "printf 'NO_PROXY=localhost\n' >/etc/default/docker-admin && printf '%s\n' '[Service]' 'EnvironmentFile=/etc/default/docker-admin' >$admin && systemctl daemon-reload"
+  x systemctl reset-failed docker
+  step_alone proxy "${set[@]}"
+  x systemctl reset-failed docker
+  before=$(x systemctl show -p InvocationID --value docker)
+  step_alone proxy "${set[@]}"
+  [ "$(x systemctl show -p InvocationID --value docker)" = "$before" ] ||
+    failed+=("the proxy again, an admin's EnvironmentFile= giving Docker another NO_PROXY, restarted Docker")
+  x sh -c "rm -f $admin /etc/default/docker-admin && systemctl daemon-reload"
+  x systemctl reset-failed docker
+  step_alone proxy "${none[@]}"
+
+  # The proxy step then the user step, as a run has them, docker answering
+  # as a daemon without live-restore under a running container.
+  echo "== $base: a restart left undone, said once a run"
+  x systemctl reset-failed docker
+  # shellcheck disable=SC2016 # expanded in the container
+  x env "${set[@]}" bash -c 'source <(sed "\$d" /src/setup.sh) &&
+    docker() { case "$*" in *LiveRestoreEnabled*) echo false ;; ps*) echo c0ffee ;; esac; } &&
+    step_proxy && step_user' >"$log" 2>&1 || true
+  cat "$log"
+  n=$(grep -c "keep their old proxy until Docker restarts" "$log" || true)
+  [ "$n" = 1 ] || failed+=("a run said a restart it left undone $n times")
+  x systemctl reset-failed docker
+  step_alone proxy "${none[@]}"
+
+  echo "== $base: an admin's other proxy, said once a run"
+  x cp -p /etc/environment /tmp/environment.before
+  x sh -c "printf '%s\n' 'https_proxy=\"http://other.example.com:8080\"' >>/etc/environment"
+  # shellcheck disable=SC2016 # expanded in the container
+  x env "${set[@]}" bash -c 'source <(sed "\$d" /src/setup.sh) && step_proxy && step_user' >"$log" 2>&1 || true
+  cat "$log"
+  n=$(grep -c "has another proxy, http://other.example.com:8080" "$log" || true)
+  [ "$n" = 1 ] || failed+=("a run said an admin's other proxy $n times")
+  x sh -c 'cat /tmp/environment.before >/etc/environment && rm /tmp/environment.before'
+
+  rm -f "$log"
+  if [ ${#failed[@]} -gt 0 ]; then
+    for b in "${failed[@]}"; do echo "FAIL: $b"; done
+    fail "the proxy's unit and what a run says: ${#failed[@]} failing"
   fi
 }
 
