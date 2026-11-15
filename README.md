@@ -92,13 +92,16 @@ curl -fsSL https://raw.githubusercontent.com/hanoii/devopsy-server/main/setup.sh
 | `DEVOPSY_SERVER_UPGRADES`         | `on`      | `on` installs security updates automatically with unattended-upgrades. `off` turns that off again. |
 | `DEVOPSY_SERVER_AUTO_REBOOT_TIME` | `never`   | When to reboot after upgrades that need it, like `04:00`. Not asked while upgrades are off, since nothing reboots on its own then. |
 | `DEVOPSY_SERVER_KDUMP`            | `on`      | `off` frees the memory kdump reserves for a crash kernel and turns off kdump-tools, from the next reboot. `on` brings both back. Only asked if the image has kdump-tools. |
+| `DEVOPSY_SERVER_PROXY`            | the run's | The HTTP proxy the server reaches the Internet through, like `http://proxy.example.com:3128`, or `none`: for apt, Docker's pulls, the deploy user's containers and logins ([Behind an HTTP proxy](docs/things-to-know.md#behind-an-http-proxy)). No login in it. The default is the proxy the run itself has (`https_proxy`, else `http_proxy`), else none. |
+| `DEVOPSY_SERVER_NO_PROXY`         | the run's | Hosts to reach without the proxy, beyond `localhost`, comma separated, or `none`. Only asked while a proxy is set. The default is the run's `no_proxy`. |
 | `DEVOPSY_SERVER_FORCE`            | `0`       | `1` runs on a distribution other than Debian 13 or Ubuntu 26.04 without asking. Not saved. |
 
 ## Steps
 
 | Step       | What it does |
 | ---------- | ------------ |
-| `base`     | Installs the tools devopsy uses, ssh, curl and unattended-upgrades, plus GNU coreutils on Ubuntu. |
+| `proxy`    | Gives apt, Docker's daemon, the deploy user's containers and logins the proxy, or takes it out; nothing without one. |
+| `base`     | Installs the tools devopsy uses, ssh, curl, jq and unattended-upgrades, plus GNU coreutils on Ubuntu. |
 | `llmnr`    | Turns off LLMNR and multicast DNS in systemd-resolved, or back on. |
 | `kexec`    | Frees the memory reserved for kexec, from the next reboot ([Memory for kexec](docs/things-to-know.md#memory-for-kexec)). |
 | `swap`     | Creates, resizes or removes `/swapfile`. |

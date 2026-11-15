@@ -15,16 +15,21 @@
 # released onto it with devopsy, like any project.
 set -euo pipefail
 
-STEPS=(base llmnr kexec swap docker user upgrades cli)
+STEPS=(proxy base llmnr kexec swap docker user upgrades cli)
 CONFIG_FILE=/etc/devopsy/server.env
 # Settings saved to $CONFIG_FILE. A new one also goes in check_setting,
 # default_setting, ask_settings, usage and README.md.
 SETTINGS=(
   DEVOPSY_SERVER_USER DEVOPSY_SERVER_SWAP DEVOPSY_SERVER_LLMNR
   DEVOPSY_SERVER_UPGRADES DEVOPSY_SERVER_AUTO_REBOOT_TIME DEVOPSY_SERVER_KDUMP
+  DEVOPSY_SERVER_PROXY DEVOPSY_SERVER_NO_PROXY
 )
 # The swap step's sysctl file, which also says /swapfile is setup.sh's.
 SWAP_SYSCTL=/etc/sysctl.d/90-devopsy-swap.conf
+# The proxy step's apt file, which also says the proxy's places are
+# setup.sh's, and its drop-in for Docker's daemon.
+PROXY_APT=/etc/apt/apt.conf.d/90-devopsy-proxy
+PROXY_DOCKER=/etc/systemd/system/docker.service.d/90-devopsy-proxy.conf
 
 usage() {
   cat <<EOF
@@ -64,6 +69,16 @@ asked:
                                    a crash kernel, where the image has
                                    kdump-tools, from the next reboot.
                                    Default: on, as the image.
+  DEVOPSY_SERVER_PROXY             The HTTP proxy the server reaches the
+                                   Internet through, like
+                                   http://proxy.example.com:3128 (no login
+                                   in it), or none: for apt, Docker's
+                                   daemon, the deploy user's containers and
+                                   logins. Default: the proxy this run has,
+                                   else none.
+  DEVOPSY_SERVER_NO_PROXY          Hosts to reach without the proxy, beyond
+                                   localhost, comma separated, or none.
+                                   Default: the run's no_proxy, else none.
   DEVOPSY_SERVER_FORCE             1 runs on something other than Debian 13
                                    or Ubuntu 26.04 without asking. Not
                                    saved.
@@ -216,7 +231,28 @@ default_setting() {
     DEVOPSY_SERVER_SWAP) swap_default ;;
     DEVOPSY_SERVER_UPGRADES | DEVOPSY_SERVER_KDUMP) echo on ;;
     DEVOPSY_SERVER_LLMNR) echo off ;;
+    DEVOPSY_SERVER_PROXY) proxy_detected ;;
+    DEVOPSY_SERVER_NO_PROXY) no_proxy_detected ;;
   esac
+}
+
+# proxy_detected: the proxy this run has (https_proxy, else http_proxy,
+# either case), which a curl | bash behind one needed; none where it is
+# no proxy the setting takes: a default nobody chose never stops a run.
+proxy_detected() {
+  local p=${https_proxy:-${HTTPS_PROXY:-${http_proxy:-${HTTP_PROXY:-}}}}
+  p=${p%/}
+  [ -n "$(check_setting DEVOPSY_SERVER_PROXY "$p")" ] || printf '%s\n' "$p"
+}
+
+# no_proxy_detected: the run's no_proxy without loopback, which every
+# list starts with (proxy_list); none where the setting takes no such list.
+no_proxy_detected() {
+  local list=${no_proxy:-${NO_PROXY:-}} h out=''
+  for h in ${list//,/ }; do
+    case $h in localhost | 127.0.0.1 | ::1) ;; *) out+=${out:+,}$h ;; esac
+  done
+  [ -n "$(check_setting DEVOPSY_SERVER_NO_PROXY "$out")" ] || printf '%s\n' "$out"
 }
 
 # deploy_user: the server's deploy user once it exists, the saved one;
@@ -232,15 +268,18 @@ none_word() {
   case $1 in
     DEVOPSY_SERVER_SWAP) echo none ;;
     DEVOPSY_SERVER_AUTO_REBOOT_TIME) echo never ;;
+    DEVOPSY_SERVER_PROXY | DEVOPSY_SERVER_NO_PROXY) echo none ;;
   esac
 }
 
-# normal_setting <key> <value>: the value as saved, its none word empty.
+# normal_setting <key> <value>: the value as saved, its none word empty, a
+# proxy without the trailing / a URL may have.
 normal_setting() {
-  local none
+  local none value=$2
   none=$(none_word "$1")
-  if [ -n "$none" ] && [ "$2" = "$none" ]; then return; fi
-  printf '%s\n' "$2"
+  if [ -n "$none" ] && [ "$value" = "$none" ]; then return; fi
+  [ "$1" != DEVOPSY_SERVER_PROXY ] || value=${value%/}
+  printf '%s\n' "$value"
 }
 
 # shown_setting <key>: the value as asked, empty as its none word.
@@ -276,6 +315,20 @@ check_setting() {
       ;;
     DEVOPSY_SERVER_UPGRADES | DEVOPSY_SERVER_KDUMP | DEVOPSY_SERVER_LLMNR)
       case $value in on | off) ;; *) echo "$key is on or off, not '$value'" ;; esac
+      ;;
+    DEVOPSY_SERVER_PROXY)
+      # http:// alone, which apt, Go and curl all take the same way. No
+      # login: the address reaches /etc/environment, which every user
+      # reads, and every container's environment; never shown back.
+      if [[ $value == *@* ]]; then
+        echo "$key takes no login (user:password@): it would reach every user's environment and every container's"
+      elif ! [[ $value =~ ^(http://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?)?$ ]]; then
+        echo "$key is an http:// proxy's address, like http://proxy.example.com:3128, or none, not '$value'"
+      fi
+      ;;
+    DEVOPSY_SERVER_NO_PROXY)
+      [[ $value =~ ^([][A-Za-z0-9.:/*_-]+(,[][A-Za-z0-9.:/*_-]+)*)?$ ]] ||
+        echo "$key is hosts, addresses or ranges, comma separated, like intranet.example.com,10.0.0.0/8, or none, not '$value'"
       ;;
   esac
 }
@@ -322,6 +375,11 @@ ask_settings() {
         [ -f /etc/default/grub.d/kdump-tools.cfg ] || continue
         ask_on "$key" "keep the memory kdump reserves for a crash kernel?"
         continue
+        ;;
+      DEVOPSY_SERVER_PROXY) question="the HTTP proxy this server reaches the Internet through, like http://proxy.example.com:3128, or none" ;;
+      DEVOPSY_SERVER_NO_PROXY)
+        [ -n "$DEVOPSY_SERVER_PROXY" ] || continue
+        question="hosts to reach without the proxy, beyond localhost, comma separated, or none"
         ;;
     esac
     shown=$(shown_setting "$key")
@@ -401,6 +459,208 @@ preflight() {
   esac
 }
 
+# proxy_list: what every place leaves to go direct, loopback first (curl
+# and libcurl send even localhost to a proxy unless it is named), then
+# DEVOPSY_SERVER_NO_PROXY.
+proxy_list() {
+  printf 'localhost,127.0.0.1,::1%s\n' "${DEVOPSY_SERVER_NO_PROXY:+,$DEVOPSY_SERVER_NO_PROXY}"
+}
+
+# proxy_export: the proxy in this run's own environment, for its fetches
+# (Docker's key, devopsy's installer, devopsy --upgrade as the deploy
+# user): runuser reads no /etc/environment, and a run may start without
+# one (cloud-init, ssh -T, a sudo that drops it).
+proxy_export() {
+  [ -n "$DEVOPSY_SERVER_PROXY" ] || return 0
+  local list
+  list=$(proxy_list)
+  export http_proxy=$DEVOPSY_SERVER_PROXY https_proxy=$DEVOPSY_SERVER_PROXY no_proxy=$list
+  export HTTP_PROXY=$DEVOPSY_SERVER_PROXY HTTPS_PROXY=$DEVOPSY_SERVER_PROXY NO_PROXY=$list
+}
+
+# A server that reaches the Internet only through an HTTP proxy
+# (DEVOPSY_SERVER_PROXY) needs it in four places, each written as
+# devopsy-cli's `--server-setup-howto proxy` writes it: apt's, for this
+# run's installs and unattended upgrades, which run with no proxy in their
+# environment; Docker's daemon, for its pulls; the login environment, for
+# SSH sessions (devopsy --upgrade from the operator's machine); and the
+# deploy user's Docker client, for every container and build it makes
+# (proxy_client, again in the user step once the user exists).
+# The apt file says the places are setup.sh's: written first and removed
+# last, so a run cut anywhere is finished by the next, and none removes
+# only what setup.sh owns. Without it, a place holding another proxy (an
+# admin's) leaves every place as it is, warned, on every run until that
+# value is the setting or goes; the same proxy is taken over.
+step_proxy() {
+  if [ -z "$DEVOPSY_SERVER_PROXY" ]; then
+    [ -f "$PROXY_APT" ] || return 0
+    log "taking the proxy out (DEVOPSY_SERVER_PROXY=none)"
+    proxy_environment
+    proxy_client
+    if [ -e "$PROXY_DOCKER" ]; then
+      remove_file "$PROXY_DOCKER"
+      docker_restart_for_proxy
+    fi
+    remove_file "$PROXY_APT"
+    return 0
+  fi
+  if [ ! -f "$PROXY_APT" ] && ! proxy_taken_over; then
+    return 0
+  fi
+  proxy_apt | write_file "$PROXY_APT" || true
+  proxy_environment
+  proxy_client
+  if proxy_docker | write_file "$PROXY_DOCKER"; then
+    docker_restart_for_proxy
+  fi
+}
+
+# proxy_taken_over: whether the places hold no other proxy than the
+# setting, saying each that does; none set is none taken.
+proxy_taken_over() {
+  local place value other=''
+  while IFS='|' read -r place value; do
+    [ -n "$value" ] || continue
+    value=${value%/}
+    [ "$value" != "$DEVOPSY_SERVER_PROXY" ] || continue
+    # A login in it stays out of the log.
+    warn "$place has another proxy, $(printf '%s' "$value" | sed 's#//[^@/]*@#//***@#'), so setup.sh leaves every place's proxy as it is" \
+      "it takes them over once that is $DEVOPSY_SERVER_PROXY, or gone"
+    other=1
+  done < <(proxy_places)
+  [ -z "$other" ]
+}
+
+# proxy_places: each place's proxy as it is now, one "place|value" line
+# each, a value empty where none is set: apt's as it reads its
+# configuration, the login environment's, the deploy user's client's (a
+# match in its text: no jq before the base step). Each read whole, its
+# first value taken, never a pipe into head, which fails under pipefail.
+proxy_places() {
+  local value file
+  value=$(apt-config dump 2>/dev/null) || value=
+  value=$(sed -n 's/^Acquire::https\{0,1\}::Proxy "\(.*\)";$/\1/p' <<<"$value")
+  printf 'apt|%s\n' "${value%%$'\n'*}"
+  value=$(sed -n 's/^[[:space:]]*\(export[[:space:]]\{1,\}\)\{0,1\}\(https\{0,1\}_proxy\|HTTPS\{0,1\}_PROXY\)=["'\'']\{0,1\}\([^"'\'']*\).*/\3/p' /etc/environment 2>/dev/null) || value=
+  printf '/etc/environment|%s\n' "${value%%$'\n'*}"
+  if id "$DEVOPSY_SERVER_USER" >/dev/null 2>&1; then
+    file=$(getent passwd "$DEVOPSY_SERVER_USER" | cut -d: -f6)/.docker/config.json
+    value=$(sed -n 's/.*"https\{0,1\}Proxy"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$file" 2>/dev/null) || value=
+    printf '%s|%s\n' "$file" "${value%%$'\n'*}"
+  fi
+}
+
+# proxy_apt: apt's file, the proxy for both schemes, and each plain host
+# name of DEVOPSY_SERVER_NO_PROXY direct: apt reads no no_proxy once a
+# proxy is configured.
+proxy_apt() {
+  local h p=$DEVOPSY_SERVER_PROXY
+  printf 'Acquire::http::Proxy "%s";\nAcquire::https::Proxy "%s";\n' "$p" "$p"
+  for h in ${DEVOPSY_SERVER_NO_PROXY//,/ }; do
+    if [[ $h =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*$ ]] && ! [[ $h =~ ^[0-9.]+$ ]]; then
+      printf 'Acquire::http::Proxy::%s "DIRECT";\nAcquire::https::Proxy::%s "DIRECT";\n' "$h" "$h"
+    fi
+  done
+}
+
+# proxy_docker: the drop-in for Docker's daemon; daemon.json's proxies,
+# where an admin set them, win over it (docker_proxy_check says so).
+proxy_docker() {
+  printf '[Service]\nEnvironment="HTTP_PROXY=%s" "HTTPS_PROXY=%s" "NO_PROXY=%s"\n' \
+    "$DEVOPSY_SERVER_PROXY" "$DEVOPSY_SERVER_PROXY" "$(proxy_list)"
+}
+
+# proxy_environment: /etc/environment's six proxy keys, which pam_env
+# gives every login, SSH sessions without a login shell included: taken
+# out wherever they are and in whatever form, then the setting's appended,
+# none removing them; every other line as it was. grep's exit is no
+# failure: it has none to print where the file holds only those keys.
+proxy_environment() {
+  local file=/etc/environment list
+  [ -f "$file" ] || [ -n "$DEVOPSY_SERVER_PROXY" ] || return 0
+  list=$(proxy_list)
+  {
+    grep -vE '^[[:space:]]*(export[[:space:]]+)?(http_proxy|https_proxy|no_proxy|HTTP_PROXY|HTTPS_PROXY|NO_PROXY)=' "$file" 2>/dev/null || true
+    if [ -n "$DEVOPSY_SERVER_PROXY" ]; then
+      printf '%s\n' "http_proxy=\"$DEVOPSY_SERVER_PROXY\"" "https_proxy=\"$DEVOPSY_SERVER_PROXY\"" "no_proxy=\"$list\"" \
+        "HTTP_PROXY=\"$DEVOPSY_SERVER_PROXY\"" "HTTPS_PROXY=\"$DEVOPSY_SERVER_PROXY\"" "NO_PROXY=\"$list\""
+    fi
+  } | write_file "$file" || true
+}
+
+# proxy_client: the deploy user's Docker client, proxies.default in its
+# config.json, which Docker gives every container and build that user
+# makes, merged with jq, the file's other keys kept (registry logins,
+# another daemon's proxies); none takes the three out. Nothing until the
+# user and jq are there: the user step calls it again. Containers made
+# before keep their old values until recreated.
+proxy_client() {
+  local home file new
+  id "$DEVOPSY_SERVER_USER" >/dev/null 2>&1 && command -v jq >/dev/null || return 0
+  home=$(getent passwd "$DEVOPSY_SERVER_USER" | cut -d: -f6)
+  file=$home/.docker/config.json
+  if [ -n "$DEVOPSY_SERVER_PROXY" ]; then
+    [ -d "$home/.docker" ] || install -d -m 700 -o "$DEVOPSY_SERVER_USER" -g "$DEVOPSY_SERVER_USER" "$home/.docker"
+    # An empty or missing file is an empty object, as Docker reads it.
+    new=$({ if [ -s "$file" ]; then cat "$file"; else echo '{}'; fi; } | jq --arg p "$DEVOPSY_SERVER_PROXY" --arg n "$(proxy_list)" \
+      '.proxies.default += {httpProxy: $p, httpsProxy: $p, noProxy: $n}' 2>&1) ||
+      { warn "$file is no JSON setup.sh can read, so its containers get no proxy" "$new"; return 0; }
+  else
+    [ -s "$file" ] || return 0
+    new=$(jq 'if .proxies.default then .proxies.default |= del(.httpProxy, .httpsProxy, .noProxy)
+      | if .proxies.default == {} then del(.proxies.default) else . end
+      | if .proxies == {} then del(.proxies) else . end else . end' "$file" 2>&1) ||
+      { warn "$file is no JSON setup.sh can read, so its proxy stays" "$new"; return 0; }
+  fi
+  if printf '%s\n' "$new" | write_file "$file" 600; then
+    if [ -n "$(docker ps -q 2>/dev/null)" ]; then
+      log "containers made before keep their old proxy until recreated" \
+        "each environment's, from the operator's machine:" '$ devopsy @<environment> up -d --force-recreate'
+    fi
+  fi
+  chown "$DEVOPSY_SERVER_USER:" "$file"
+}
+
+# docker_restart_for_proxy: Docker reads its proxy when it starts. Before
+# Docker is installed the drop-in is there for its first start; a running
+# Docker restarts only where that keeps its containers (live-restore, which
+# devopsy's --server-setup sets) or none runs, its configuration checked
+# first: otherwise it is said, and docker_proxy_check says it again on every
+# run until Docker runs with it.
+proxy_restart_left=
+docker_restart_for_proxy() {
+  local out
+  systemctl daemon-reload
+  systemctl is-active --quiet docker 2>/dev/null || return 0
+  if [ "$(docker info --format '{{.LiveRestoreEnabled}}' 2>/dev/null)" != true ] && [ -n "$(docker ps -q 2>/dev/null)" ]; then
+    proxy_restart_left=1
+    warn "Docker's pulls keep their old proxy until Docker restarts" \
+      "a restart now would stop the running containers (no live-restore)" '$ systemctl restart docker'
+    return 0
+  fi
+  if ! out=$(dockerd --validate 2>&1); then
+    proxy_restart_left=1
+    warn "Docker's configuration does not validate, so Docker runs on with its old proxy" "$out"
+    return 0
+  fi
+  log "restarting Docker, for its proxy"
+  systemctl restart docker
+}
+
+# docker_proxy_check: the proxy Docker's daemon runs with, against the
+# setting: what sets another one over the drop-in (daemon.json's proxies,
+# another drop-in, a flag) or a restart not done yet is said, never
+# changed, on every run until they agree.
+docker_proxy_check() {
+  local running
+  [ -n "$DEVOPSY_SERVER_PROXY" ] && [ -f "$PROXY_DOCKER" ] && [ -z "$proxy_restart_left" ] || return 0
+  running=$(docker info --format '{{.HTTPSProxy}}' 2>/dev/null) || return 0
+  [ "${running%/}" != "$DEVOPSY_SERVER_PROXY" ] || return 0
+  warn "Docker's pulls go through ${running:-no proxy}, not $DEVOPSY_SERVER_PROXY" \
+    "something sets it over $PROXY_DOCKER (daemon.json's proxies, another drop-in there, a flag), or Docker has not restarted since it changed:" \
+    '$ systemctl restart docker'
+}
+
 step_base() {
   log "installing or upgrading the base packages"
   # Another list of Docker's repository than the docker step's (a hand
@@ -418,8 +678,9 @@ step_base() {
   done
   apt-get update -q >/dev/null
   # devopsy's tools (tar, flock, setsid, script, mkfifo, tail), ssh for a
-  # sync across servers, and what the steps here fetch with and run.
-  apt_install tar util-linux bsdutils coreutils openssh-client ca-certificates curl unattended-upgrades
+  # sync across servers, and what the steps here fetch with and run (jq
+  # for the deploy user's Docker client config, proxy_client).
+  apt_install tar util-linux bsdutils coreutils openssh-client ca-certificates curl unattended-upgrades jq
   # GNU's coreutils, which devopsy's scripts on the server expect (GNU
   # tail, mv -T), where Ubuntu may make Rust's uutils the default. The
   # two packages provide the essential coreutils and conflict, so apt
@@ -783,6 +1044,7 @@ EOF
   # devopsy's --server-setup's, which main names last.
   systemctl enable --now docker >/dev/null 2>&1
   docker_apparmor
+  docker_proxy_check
 }
 
 # Docker (containerd's check, behind a sync.Once) looks for AppArmor once
@@ -858,6 +1120,9 @@ step_user() {
   else
     warn "root has no authorized keys to copy" "add some to $keys to log in as $DEVOPSY_SERVER_USER"
   fi
+  # The client's proxy, which the proxy step could not write before the
+  # user existed. Only where the places are setup.sh's.
+  if [ -f "$PROXY_APT" ]; then proxy_client; fi
 }
 
 step_upgrades() {
@@ -950,6 +1215,7 @@ main() {
   validate_settings
   # Saved before running, so a failed run still remembers its settings.
   save_settings
+  proxy_export
   for step in "${STEPS[@]}"; do
     "step_$step"
   done
