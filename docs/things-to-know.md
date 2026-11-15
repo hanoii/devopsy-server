@@ -97,6 +97,41 @@ reboot frees memory or brings kdump back, and unattended-upgrades reboots
 at the time set. It writes the same files as devopsy-cli's
 `--server-setup-howto kexec-handover` and `kdump`.
 
+## Behind an HTTP proxy
+
+With `DEVOPSY_SERVER_PROXY` set, the script gives the proxy to apt
+(`/etc/apt/apt.conf.d/90-devopsy-proxy`), to Docker's daemon for its
+pulls (`/etc/systemd/system/docker.service.d/90-devopsy-proxy.conf`), to
+every login and SSH session (`/etc/environment`) and to the deploy
+user's Docker client (`proxies` in its `~/.docker/config.json`), which
+passes it to every container and build that user makes. Each list leaves
+`localhost`, `127.0.0.1`, `::1` and `DEVOPSY_SERVER_NO_PROXY` direct; apt
+reads no list, so only the host names and addresses there go to apt, one
+by one. devopsy-cli's
+[`proxy`](https://github.com/hanoii/devopsy-cli/blob/main/docs/server-setup-howto.md#proxy)
+steps are the same by hand.
+
+- A place that already has another proxy, set by hand, Docker's daemon
+  included, is left as it is, with every other place, and the run warns
+  until that one is the setting's or gone. The same proxy is taken over.
+- `none` takes out what the script set or took over, never a place it
+  left to someone else's proxy.
+- Docker reads its proxy when it starts. Every run restarts it while it
+  started before the script's file last changed, both ways, but only
+  when that keeps the containers running (`live-restore`, which
+  devopsy's `--server-setup` sets) or none runs; otherwise it warns, on
+  every run until Docker restarts.
+- `proxies` in `daemon.json`, where someone set it, wins over the
+  script's file, and the run warns when Docker pulls through another
+  proxy than the setting.
+- Containers keep the proxy they were created with: a release recreates
+  none for it, `devopsy @<environment> up -d --force-recreate` does.
+- The proxy's address takes no login: `/etc/environment` is every user's
+  to read, and every container's environment shows it.
+- Every session has the proxy, devopsy's too: a project command's `curl`
+  to a name on the server that is not loopback goes through it unless the
+  command names it (`curl --noproxy`).
+
 ## Containers
 
 Every service in the devopsy templates runs without privilege:

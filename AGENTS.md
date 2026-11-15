@@ -155,6 +155,15 @@ devopsy-server prepares a Debian 13 or Ubuntu 26.04 host for [devopsy](https://g
 - A package dropped from the list is never removed from a server.
 - Docker looks for AppArmor once per daemon, so `apparmor` installed under a running daemon changes nothing until it restarts: `docker_apparmor` restarts Docker when the kernel's `enabled` flag is Y, securityfs has apparmor, `/sbin/apparmor_parser` is there (Docker's own test; without the parser it only warns) and `docker info` lacks `name=apparmor`, once, since the restarted daemon reports it.
 - Running containers keep their profile (none) through that restart (`live-restore`, once `--server-setup` set it) until they next start.
+- The proxy (`DEVOPSY_SERVER_PROXY`) goes in four places, each as devopsy-cli's `proxy` topic writes it: apt's file, Docker's drop-in, `/etc/environment`'s six keys and the deploy user's `config.json` `proxies.default`, never `daemon.json`, which is `--server-setup`'s.
+- The proxy step runs first, before the first `apt-get update` and before Docker is installed, so Docker's first start has its drop-in; the deploy user's part runs again in the user step, once the user exists.
+- The apt file says the proxy's places are setup.sh's (written first, removed last), so a cut run is finished by the next and none removes only what it set.
+- Without the apt file, a place holding another proxy (Docker's daemon included, as `docker info` shows it for https and http) leaves every place as it is, warned, since an admin's proxy is theirs; every value a place holds is compared, and the same proxy is taken over.
+- The run exports the proxy itself after saving the settings: runuser reads no `/etc/environment`, and a run may start without one (cloud-init, `ssh -T`).
+- Docker's proxy is applied on every run, both ways, never only in the run that wrote the drop-in: systemd reloaded when its files changed under it, Docker restarted while it started before the drop-in (or, once removed, its directory) last changed.
+- That restart goes by time, never by comparing the unit's environment with the process's: systemd shows a value with `*` or `[` quoted and an `EnvironmentFile=` not at all, so the two never agree and every run restarts Docker.
+- That restart happens only with live-restore on or no container running, after `dockerd --validate`; otherwise a warning on every run, and under none the apt file stays until Docker runs without the proxy.
+- A proxy's address takes no login: `/etc/environment` is every user's to read.
 - Provider block volumes are mounted by hand before setup, where releases should live (for example `/srv`, a `srv.mount` replacing the provider's unit, the release root devopsy's), and Docker waits for the mount through `--server-setup`'s drop-in (`RequiresMountsFor=` the release root): containers starting before it write their bind mounts to the root disk, hidden under the volume.
 - The deploy user gets no sudo: it is root through Docker already, and passwordless sudo would make any shell of it root in one word, outside Docker's and devopsy's logs.
 - Ubuntu's kernel has AppArmor, which Docker applies to containers (`docker-default`).

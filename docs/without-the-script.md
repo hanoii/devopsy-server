@@ -8,6 +8,14 @@ running `setup.sh` later takes their result over. What devopsy sets up
 itself is not here: its two setups, run from the operator's machine (the
 laptop or CI job that runs devopsy), are at the [end](#then-devopsy).
 
+## proxy
+
+Only on a server that reaches the Internet through an HTTP proxy, before
+anything else: apt, Docker's daemon, the deploy user's Docker client and
+the login environment get it, as devopsy-cli's
+[`proxy`](https://github.com/hanoii/devopsy-cli/blob/main/docs/server-setup-howto.md#proxy)
+steps write them. The deploy user's part comes after its `user` step.
+
 ## base
 
 Any other list with an entry for Docker's repository goes first: apt
@@ -19,7 +27,7 @@ for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
 done
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  tar util-linux bsdutils coreutils openssh-client ca-certificates curl unattended-upgrades
+  tar util-linux bsdutils coreutils openssh-client ca-certificates curl jq unattended-upgrades
 # Ubuntu only: GNU's coreutils, in place of Rust's uutils
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   --allow-remove-essential coreutils-from-gnu coreutils-from-uutils-
