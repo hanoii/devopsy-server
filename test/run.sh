@@ -363,6 +363,7 @@ test_one() {
   proxy_set_and_none
   proxy_daemon_place
   proxy_finished_and_kept
+  proxy_list_as_systemd_shows_it
   echo "== $base: ok"
 }
 
@@ -567,6 +568,52 @@ proxy_daemon_place() {
   rm -f "$log"
   [ -z "$taken" ] || fail "an admin's other proxy in a drop-in of Docker's was taken over"
   [ -n "$said" ] || fail "an admin's other proxy in a drop-in of Docker's was not said"
+}
+
+# proxy_list_as_systemd_shows_it: a second run restarts nothing and warns
+# of no restart whatever the list holds, and a run's no_proxy written with
+# spaces is not dropped without a word; after the other proxy tests, in
+# test_one's scope (x, fail, step_alone, out, name). Every check runs, and
+# those that fail are said together at the end.
+# Both fail (the second review round's):
+# - systemctl show quotes a variable whose value has a * or a [
+#   ("NO_PROXY=localhost,127.0.0.1,::1,*.example.com"), so
+#   docker_unit_proxy's ^NO_PROXY= misses it, the unit's proxy never
+#   equals the process's, and every run restarts Docker (or, without
+#   live-restore under running containers, warns for a restart that would
+#   change nothing).
+# - no_proxy_detected gives none for a list check_setting refuses, and
+#   says nothing: no_proxy="localhost, intranet.example.com" (spaces after
+#   the commas, as curl takes them) defaults to none, and the takeover
+#   then replaces the admin's list with loopback alone.
+proxy_list_as_systemd_shows_it() {
+  local p=http://proxy.example.com:3128 log=$out/$name.step failed=() got before b list
+  for list in '*.example.com' '[fd00::1]'; do
+    echo "== $base: a proxy, its list $list, again"
+    x systemctl reset-failed docker
+    step_alone proxy DEVOPSY_SERVER_USER=devopsy "DEVOPSY_SERVER_PROXY=$p" "DEVOPSY_SERVER_NO_PROXY=$list"
+    got=$(x docker info --format '{{.NoProxy}}')
+    [ "$got" = "localhost,127.0.0.1,::1,$list" ] || failed+=("Docker does not run with the list $list ('$got')")
+    x systemctl reset-failed docker
+    before=$(x systemctl show -p InvocationID --value docker)
+    step_alone proxy DEVOPSY_SERVER_USER=devopsy "DEVOPSY_SERVER_PROXY=$p" "DEVOPSY_SERVER_NO_PROXY=$list"
+    if grep -E 'restarting|until Docker restarts' "$log"; then failed+=("the proxy again, its list $list, restarted Docker or asked for a restart"); fi
+    [ "$(x systemctl show -p InvocationID --value docker)" = "$before" ] || failed+=("the proxy again, its list $list, restarted Docker")
+  done
+  x systemctl reset-failed docker
+  step_alone proxy DEVOPSY_SERVER_USER=devopsy DEVOPSY_SERVER_PROXY= DEVOPSY_SERVER_NO_PROXY=
+
+  echo "== $base: the run's no_proxy, spaces after its commas"
+  # shellcheck disable=SC2016 # expanded in the container
+  got=$(x env 'no_proxy=localhost, intranet.example.com' bash -c 'source <(sed "\$d" /src/setup.sh) && no_proxy_detected' 2>"$log")
+  [ "$got" = intranet.example.com ] || grep -qF warning "$log" ||
+    failed+=("the run's no_proxy 'localhost, intranet.example.com' defaults to '$got' without a word")
+
+  rm -f "$log"
+  if [ ${#failed[@]} -gt 0 ]; then
+    for b in "${failed[@]}"; do echo "FAIL: $b"; done
+    fail "the proxy's lists: ${#failed[@]} failing"
+  fi
 }
 
 # upgrades_off_and_on: no to whether to go on stops the run, a wrong answer
