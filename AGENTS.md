@@ -91,7 +91,7 @@ devopsy-server prepares a Debian 13 or Ubuntu 26.04 host for [devopsy](https://g
 - Config files are written with `write_file`, which writes, and returns success, only when the content changed, so a service restarts only then.
 - A choice is a `DEVOPSY_SERVER_*` setting listed in `SETTINGS` (so it is saved), with its check (`check_setting`), its default (`default_setting`) and its question (`ask_settings`), in `usage` and in the README's table.
 - At a terminal (`/dev/tty`, there under `curl | bash` over SSH), every run first asks whether to go on, since it installs or upgrades the base packages, Docker and devopsy, `n` stopping it with nothing changed; then it asks each setting the environment did not set, its current value (saved, else the default) what Enter gives: a rerun is where a setting changes.
-- A yes or no question goes through `ask_yes`, its default shown as `[Y/n]` or `[y/N]`, any other answer asked again; an `on` or `off` setting asked so (`ask_on`, LLMNR, unattended upgrades and kdump) and saved as the word.
+- A yes or no question goes through `ask_yes`, its default shown as `[Y/n]` or `[y/N]`, any other answer asked again; an `on` or `off` setting asked so (`ask_on`, LLMNR, unattended upgrades, kdump and project users) and saved as the word.
 - Everything setup.sh says goes through `log`, `warn` and `die`, and every question through `ask`, never an `echo` of its own: the lines are devopsy's (`devopsy-server: `, the level's tag, the step's name, details on `| ` lines, a command after `$ `), colored as devopsy's only at a terminal without `NO_COLOR`.
 - Without a terminal, or with `--yes`, nothing is asked: the environment, then the saved file, then the defaults.
 - A setting in the environment is never asked: a scripted run does what its variables say, at a terminal too.
@@ -102,7 +102,7 @@ devopsy-server prepares a Debian 13 or Ubuntu 26.04 host for [devopsy](https://g
 - Settings are validated, then saved, before any step runs (`validate_settings`: the environment's before the questions, each answer as it is given, every setting after them; `save_settings`): a failed run remembers them, a typo never sticks, and a saved value no longer valid is offered to change.
 - A question sets its variable in the main shell (`ask`), never through a command substitution, so no answer (Ctrl-D) ends the run.
 - A command's output read whole goes through a command substitution, never a pipe into `grep -q` or a `grep` that may match nothing: either fails the pipe under `pipefail`.
-- A setting applies its state on every run, both ways (for example `DEVOPSY_SERVER_KDUMP=on` puts back what `off` took away).
+- A setting applies its state on every run, both ways (for example `DEVOPSY_SERVER_KDUMP=on` puts back what `off` took away), but `DEVOPSY_SERVER_PROJECT_USERS=off` removes nothing: `sudo` is how an image's default user reaches root.
 - Never change the SSH server's configuration: providers set it up, and a mistake there locks the operator out.
 - No host firewall: the provider's covers it (`docs/things-to-know.md`).
 - Debian 13 and Ubuntu 26.04 only, through apt and systemd directly, with no configuration management: each release is tested before `preflight` lists it, and `DEVOPSY_SERVER_FORCE=1` runs on any other.
@@ -114,7 +114,8 @@ devopsy-server prepares a Debian 13 or Ubuntu 26.04 host for [devopsy](https://g
 - A step a devopsy-cli `--server-setup-howto` topic covers (for example `docker`, `tools`, `kexec-handover`, `kdump`) writes the topic's files with the topic's text: a server set up by hand from the topic and one set up here are the same.
 - Setup is a bootstrap of the host only: per-project deployment belongs in projects' `.devopsy/`, and Traefik is released like any project, so nothing here knows of Traefik.
 - Nothing here writes devopsy's config (the deploy user's `~/.config/devopsy/`), the release root included: devopsy's settings are devopsy's.
-- What devopsy sets up itself is never done here, `--server-setup`'s (`daemon.json`, the socket buffers, the release root and Docker's wait for it, the metadata firewall) and `--project-users setup`'s (other users' processes hidden, what project users need): setup.sh's last line names `--server-setup`, and never runs it, since it asks before changing what someone else set.
+- What devopsy sets up itself is never done here, `--server-setup`'s (`daemon.json`, the socket buffers, the release root and Docker's wait for it, the metadata firewall) and `--project-users setup`'s (other users' processes hidden, what project users need): setup.sh's last line names `--server-setup`, then `--project-users setup` while `DEVOPSY_SERVER_PROJECT_USERS` is `on`, and never runs them, since they ask before changing what someone else set.
+- `DEVOPSY_SERVER_PROJECT_USERS`, the last question, installs with `on` only the packages project users need that devopsy never installs (`sudo`, `acl`).
 - What setup.sh once set and devopsy now does (`daemon.json`'s four keys, the socket buffers' file, a saved `DEVOPSY_ADDRESS_POOLS`, `/proc`'s fstab line, the `devopsy-proc` group and polkit's drop-in) is left as it is, never removed or migrated: devopsy adopts it.
 - A setup script, never a CLI: no arguments but `--help` and `--yes`, every step on every run, and no command left on the server (no step names, no subcommands, no installed copy that updates itself).
 - What a server needs after setup is devopsy and plain SSH.

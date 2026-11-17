@@ -40,7 +40,8 @@ asks for the deploy user, the swap size, whether to turn off LLMNR and
 multicast DNS, whether to install security updates automatically, and
 when to reboot after upgrades that need it.
 If the image has kdump, it also asks whether to keep the memory kdump
-reserves. Each question shows its default; press Enter to keep it.
+reserves. Last, it asks whether the server will have project users.
+Each question shows its default; press Enter to keep it.
 
 Then, from your own machine, run devopsy's
 [`--server-setup`](https://github.com/hanoii/devopsy-cli/blob/main/docs/servers.md#--server-setup)
@@ -52,8 +53,9 @@ you:
 devopsy @devopsy@<server>: --server-setup
 ```
 
-If the server will have project users, install `sudo` and `acl`, then
-run devopsy's `--project-users setup` (see [Project
+If you answered yes to project users, `setup.sh` installed `sudo` and
+`acl` for them and prints a second command, devopsy's `--project-users
+setup`, to run after `--server-setup` (see [Project
 users](https://github.com/hanoii/devopsy-cli/blob/main/docs/project-users.md)).
 
 After that, release Traefik from a checkout of devopsy-template-traefik
@@ -94,6 +96,7 @@ curl -fsSL https://raw.githubusercontent.com/hanoii/devopsy-server/main/setup.sh
 | `DEVOPSY_SERVER_KDUMP`            | `on`      | `off` frees the memory kdump reserves for a crash kernel and turns off kdump-tools, from the next reboot. `on` brings both back. Only asked if the image has kdump-tools. |
 | `DEVOPSY_SERVER_PROXY`            | the run's | The HTTP proxy the server reaches the Internet through, like `http://proxy.example.com:3128`, or `none`: for apt, Docker's pulls, the deploy user's containers and logins ([Behind an HTTP proxy](docs/things-to-know.md#behind-an-http-proxy)). No login in it. The default is the proxy the run itself has (`https_proxy`, else `http_proxy`), else none. |
 | `DEVOPSY_SERVER_NO_PROXY`         | the run's | Hosts to reach without the proxy, beyond `localhost`, comma separated, or `none`. Only asked while a proxy is set. The default is the run's `no_proxy`, else `/etc/environment`'s, loopback taken out. |
+| `DEVOPSY_SERVER_PROJECT_USERS`    | `off`     | `on` installs `sudo` and `acl`, which devopsy's [project users](https://github.com/hanoii/devopsy-cli/blob/main/docs/project-users.md) need, and names `--project-users setup` at the end. `off` installs neither and removes nothing, since the image's default user may need `sudo`. |
 | `DEVOPSY_SERVER_FORCE`            | `0`       | `1` runs on a distribution other than Debian 13 or Ubuntu 26.04 without asking. Not saved. |
 
 ## Steps
@@ -101,7 +104,7 @@ curl -fsSL https://raw.githubusercontent.com/hanoii/devopsy-server/main/setup.sh
 | Step       | What it does |
 | ---------- | ------------ |
 | `proxy`    | Gives apt, Docker's daemon, the deploy user's containers and logins the proxy, or takes it out; nothing without one. |
-| `base`     | Installs the tools devopsy uses, ssh, curl, jq and unattended-upgrades, plus GNU coreutils on Ubuntu. |
+| `base`     | Installs the tools devopsy uses, ssh, curl, jq and unattended-upgrades, plus GNU coreutils on Ubuntu, and `sudo` and `acl` with project users on. |
 | `llmnr`    | Turns off LLMNR and multicast DNS in systemd-resolved, or back on. |
 | `kexec`    | Frees the memory reserved for kexec, from the next reboot ([Memory for kexec](docs/things-to-know.md#memory-for-kexec)). |
 | `swap`     | Creates, resizes or removes `/swapfile`. |

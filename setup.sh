@@ -22,7 +22,7 @@ CONFIG_FILE=/etc/devopsy/server.env
 SETTINGS=(
   DEVOPSY_SERVER_USER DEVOPSY_SERVER_SWAP DEVOPSY_SERVER_LLMNR
   DEVOPSY_SERVER_UPGRADES DEVOPSY_SERVER_AUTO_REBOOT_TIME DEVOPSY_SERVER_KDUMP
-  DEVOPSY_SERVER_PROXY DEVOPSY_SERVER_NO_PROXY
+  DEVOPSY_SERVER_PROXY DEVOPSY_SERVER_NO_PROXY DEVOPSY_SERVER_PROJECT_USERS
 )
 # The swap step's sysctl file, which also says /swapfile is setup.sh's.
 SWAP_SYSCTL=/etc/sysctl.d/90-devopsy-swap.conf
@@ -81,6 +81,11 @@ asked:
                                    Default: the run's no_proxy, else
                                    /etc/environment's, loopback taken out,
                                    else none.
+  DEVOPSY_SERVER_PROJECT_USERS     on installs sudo and acl, which
+                                   devopsy's project users need, and names
+                                   --project-users setup at the end; off
+                                   installs nothing and removes nothing.
+                                   Default: off.
   DEVOPSY_SERVER_FORCE             1 runs on something other than Debian 13
                                    or Ubuntu 26.04 without asking. Not
                                    saved.
@@ -232,7 +237,7 @@ default_setting() {
     DEVOPSY_SERVER_USER) deploy_user || echo devopsy ;;
     DEVOPSY_SERVER_SWAP) swap_default ;;
     DEVOPSY_SERVER_UPGRADES | DEVOPSY_SERVER_KDUMP) echo on ;;
-    DEVOPSY_SERVER_LLMNR) echo off ;;
+    DEVOPSY_SERVER_LLMNR | DEVOPSY_SERVER_PROJECT_USERS) echo off ;;
     DEVOPSY_SERVER_PROXY) proxy_detected ;;
     DEVOPSY_SERVER_NO_PROXY) no_proxy_detected ;;
   esac
@@ -341,7 +346,7 @@ check_setting() {
     DEVOPSY_SERVER_AUTO_REBOOT_TIME)
       [[ $value =~ ^(([01][0-9]|2[0-3]):[0-5][0-9])?$ ]] || echo "$key is a time, like 04:00, or never, not '$value'"
       ;;
-    DEVOPSY_SERVER_UPGRADES | DEVOPSY_SERVER_KDUMP | DEVOPSY_SERVER_LLMNR)
+    DEVOPSY_SERVER_UPGRADES | DEVOPSY_SERVER_KDUMP | DEVOPSY_SERVER_LLMNR | DEVOPSY_SERVER_PROJECT_USERS)
       case $value in on | off) ;; *) echo "$key is on or off, not '$value'" ;; esac
       ;;
     DEVOPSY_SERVER_PROXY)
@@ -374,9 +379,9 @@ validate_settings() {
 
 # The questions, for every setting the environment did not set, again on
 # every run, each with its current value as the answer Enter gives: a
-# rerun is where a setting changes. The deploy user only until it exists,
-# the reboot time only while upgrades are on, kdump only where the image
-# has kdump-tools.
+# rerun is where a setting changes, project users last. The deploy user
+# only until it exists, the reboot time only while upgrades are on, kdump
+# only where the image has kdump-tools.
 ask_settings() {
   local key question value problem shown
   for key in "${SETTINGS[@]}"; do
@@ -388,6 +393,10 @@ ask_settings() {
         ;;
       DEVOPSY_SERVER_UPGRADES)
         ask_on "$key" "install security updates automatically (unattended-upgrades)?"
+        continue
+        ;;
+      DEVOPSY_SERVER_PROJECT_USERS)
+        ask_on "$key" "will this server have devopsy's project users (installs sudo and acl)?"
         continue
         ;;
       DEVOPSY_SERVER_USER)
@@ -784,6 +793,14 @@ step_base() {
   # shellcheck disable=SC1091
   if (. /etc/os-release && [ "${ID:-}" = ubuntu ]); then
     apt_install --allow-remove-essential coreutils-from-gnu coreutils-from-uutils-
+  fi
+  # What a server with project users needs and devopsy does not install
+  # (sudo, visudo, setfacl), devopsy-cli's `--server-setup-howto
+  # project-users` step. off removes nothing: an image's default user
+  # gets root through sudo.
+  if [ "$DEVOPSY_SERVER_PROJECT_USERS" = on ]; then
+    log "installing or upgrading sudo and acl, which project users need"
+    apt_install sudo acl
   fi
 }
 
@@ -1320,9 +1337,14 @@ main() {
     "step_$step"
   done
   # What devopsy sets up itself (daemon.json, the socket buffers, the release
-  # root and Docker's wait for it, the metadata firewall) runs from the
-  # operator's machine, which asks before it changes what someone set.
-  log "done" "next, devopsy's own setup, from the operator's machine:" "\$ devopsy @$DEVOPSY_SERVER_USER@<server>: --server-setup"
+  # root and Docker's wait for it, the metadata firewall, and what project
+  # users need) runs from the operator's machine, which asks before it
+  # changes what someone set.
+  local next=("\$ devopsy @$DEVOPSY_SERVER_USER@<server>: --server-setup")
+  if [ "$DEVOPSY_SERVER_PROJECT_USERS" = on ]; then
+    next+=("then, for project users:" "\$ devopsy @$DEVOPSY_SERVER_USER@<server>: --project-users setup")
+  fi
+  log "done" "next, devopsy's own setup, from the operator's machine:" "${next[@]}"
 }
 
 main "$@"

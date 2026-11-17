@@ -201,6 +201,10 @@ test_one() {
   # --help works before anything is saved.
   x bash /src/setup.sh --help >/dev/null || fail "--help failed"
 
+  # Neither sudo nor acl in the image: the checks of project users' tools
+  # below would prove nothing.
+  if x sh -c 'command -v sudo || command -v setfacl'; then fail "the image has sudo or acl already"; fi
+
   echo "== $base: first run, no terminal, no swap"
   # No terminal (docker exec without -t, as cloud-init): nothing asked. No
   # swap, since the real swapon would act on the host's kernel.
@@ -214,6 +218,9 @@ test_one() {
   # devopsy's own part is named, not done.
   grep -qx 'devopsy-server: | $ devopsy @devopsy@<server>: --server-setup' "$out/$name.first" ||
     fail "the first run did not name --server-setup last"
+  # No project users by default: neither their tools nor their setup.
+  if grep -F -- '--project-users setup' "$out/$name.first"; then fail "the first run named --project-users setup without project users"; fi
+  if x sh -c 'command -v sudo || command -v setfacl'; then fail "the first run installed sudo or acl without project users"; fi
   rm -f "$out/$name.first"
   for f in /etc/docker/daemon.json /etc/sysctl.d/90-devopsy-net.conf; do
     if x test -e "$f"; then fail "setup.sh wrote $f, which is --server-setup's"; fi
@@ -253,7 +260,7 @@ test_one() {
   fi
 
   echo "== $base: second run, at a terminal, Enter to every question"
-  at_tty "$out/$name.second" '\n\n\n\n\n\n\n' 'bash /src/setup.sh' || {
+  at_tty "$out/$name.second" '\n\n\n\n\n\n\n\n' 'bash /src/setup.sh' || {
     cat "$out/$name.second"
     fail "the second run failed"
   }
@@ -268,6 +275,7 @@ test_one() {
   grep -qF 'like 04:00, or never [never]: ' "$out/$name.second" || fail "the second run did not offer the saved reboot time"
   grep -qF 'kdump reserves for a crash kernel? [Y/n] ' "$out/$name.second" || fail "the second run did not offer the saved kdump"
   grep -qF 'HTTP proxy, its address, like http://proxy.example.com:3128, or none [none]: ' "$out/$name.second" || fail "the second run did not offer the saved proxy"
+  grep -qF "devopsy's project users (installs sudo and acl)? [y/N] " "$out/$name.second" || fail "the second run did not offer the saved project users"
   # The hosts to reach directly only while a proxy is set.
   if grep -F 'without the proxy' "$out/$name.second"; then fail "the second run asked for the hosts to reach directly with no proxy"; fi
   if grep -F 'deploy user' "$out/$name.second"; then fail "the second run asked for the deploy user again"; fi
@@ -290,14 +298,21 @@ test_one() {
     echo "deb [signed-by=/etc/apt/keyrings/docker-old.asc] https://download.docker.com/linux/$ID $VERSION_CODENAME stable" >/etc/apt/sources.list.d/docker.list &&
     echo "# deb https://download.docker.com/linux/$ID $VERSION_CODENAME stable" >/etc/apt/sources.list.d/other.list'
 
-  echo "== $base: third run, --yes at a terminal, DEVOPSY_SERVER_KDUMP=off, another list of Docker's"
+  echo "== $base: third run, --yes at a terminal, DEVOPSY_SERVER_KDUMP=off, DEVOPSY_SERVER_PROJECT_USERS=on, another list of Docker's"
   x cp /etc/docker/daemon.json /tmp/daemon.before
   invocation=$(x systemctl show -p InvocationID --value docker)
-  at_tty "$out/$name.third" '' 'env DEVOPSY_SERVER_KDUMP=off bash /src/setup.sh --yes' || {
+  at_tty "$out/$name.third" '' 'env NO_COLOR=1 DEVOPSY_SERVER_KDUMP=off DEVOPSY_SERVER_PROJECT_USERS=on bash /src/setup.sh --yes' || {
     cat "$out/$name.third"
     fail "the third run failed"
   }
   if grep -E "$prompts" "$out/$name.third"; then fail "the third run asked, with --yes"; fi
+  # The tools devopsy's --project-users setup refuses a server without, and
+  # that setup named after --server-setup's (uncolored, NO_COLOR, to match
+  # the line).
+  x sh -c 'command -v sudo && command -v visudo && command -v setfacl' >/dev/null ||
+    fail "DEVOPSY_SERVER_PROJECT_USERS=on did not install sudo, visudo and setfacl"
+  tr -d '\r' <"$out/$name.third" | grep -A2 -F -- '--server-setup' | grep -qx 'devopsy-server: | $ devopsy @devopsy@<server>: --project-users setup' ||
+    fail "DEVOPSY_SERVER_PROJECT_USERS=on did not name --project-users setup after --server-setup"
   rm -f "$out/$name.third"
   if x test -e /etc/apt/sources.list.d/docker.list; then fail "the other list of Docker's repository is still there"; fi
   x test -e /etc/apt/sources.list.d/other.list || fail "a list that only mentions Docker's repository in a comment was removed"
@@ -318,13 +333,19 @@ test_one() {
   x sh -c 'cp /src/test/fakes/* /usr/local/sbin/ && truncate -s 64M /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile && : >/tmp/swap.calls'
 
   echo "== $base: fourth run, at a terminal, DEVOPSY_SERVER_KDUMP=on and DEVOPSY_SERVER_SWAP=64M, a swap file not in fstab"
-  at_tty "$out/$name.fourth" '\n\n\n\n\n' 'env DEVOPSY_SERVER_KDUMP=on DEVOPSY_SERVER_SWAP=64M bash /src/setup.sh' || {
+  at_tty "$out/$name.fourth" '\n\n\n\n\nn\n' 'env DEVOPSY_SERVER_KDUMP=on DEVOPSY_SERVER_SWAP=64M bash /src/setup.sh' || {
     cat "$out/$name.fourth"
     fail "the fourth run failed"
   }
   # The variables' settings never asked, the other one asked.
   if grep -F -e 'swap file size' -e 'kdump reserves' "$out/$name.fourth"; then fail "the fourth run asked for a setting its environment set"; fi
   grep -qF 'like 04:00, or never [never]: ' "$out/$name.fourth" || fail "the fourth run did not ask for the reboot time"
+  # No to project users, once on: their tools stay, an image's default
+  # user's way to root, and their setup is no longer named.
+  grep -qF "devopsy's project users (installs sudo and acl)? [Y/n] " "$out/$name.fourth" || fail "the fourth run did not offer project users on"
+  if grep -F -- '--project-users setup' "$out/$name.fourth"; then fail "the fourth run named --project-users setup with project users off"; fi
+  x grep -qx 'DEVOPSY_SERVER_PROJECT_USERS=off' /etc/devopsy/server.env || fail "no to project users was not saved as off"
+  x sh -c 'command -v sudo && command -v setfacl' >/dev/null || fail "project users off removed sudo or acl"
   rm -f "$out/$name.fourth"
   x grep -q ' crashkernel=' /boot/grub/grub.cfg || fail "DEVOPSY_SERVER_KDUMP=on did not put the crash kernel back"
   x systemctl is-enabled --quiet kdump-tools.service || fail "DEVOPSY_SERVER_KDUMP=on did not enable kdump-tools again"
@@ -704,7 +725,7 @@ upgrades_off_and_on() {
   echo "== $base: no to LLMNR's question turns it on, no to upgrades skips the reboot time's question"
   # shellcheck disable=SC2016 # expanded in the container
   x sh -c 'printf "%s\n" "source <(sed \"\\\$d\" /src/setup.sh)" "load_settings" "ask_settings" "echo llmnr=\$DEVOPSY_SERVER_LLMNR upgrades=\$DEVOPSY_SERVER_UPGRADES" >/tmp/ask.sh'
-  at_tty "$log" 'n\nn\n\n' 'env DEVOPSY_SERVER_SWAP=64M DEVOPSY_SERVER_KDUMP=on bash /tmp/ask.sh' || {
+  at_tty "$log" 'n\nn\n\n\n' 'env DEVOPSY_SERVER_SWAP=64M DEVOPSY_SERVER_KDUMP=on bash /tmp/ask.sh' || {
     cat "$log"
     fail "the questions failed"
   }
@@ -780,7 +801,7 @@ swap_resized() {
   # (test/fakes/mv).
   echo "== $base: fifth run, at a terminal, the swap file resized to 128M"
   x sh -c ': >/tmp/swap.calls'
-  at_tty "$log" '\n2g\n128M\n\n\n\n\n\n' 'bash /src/setup.sh' || {
+  at_tty "$log" '\n2g\n128M\n\n\n\n\n\n\n' 'bash /src/setup.sh' || {
     cat "$log"
     fail "the fifth run failed"
   }
