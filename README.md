@@ -62,13 +62,17 @@ After that, release Traefik from a checkout of devopsy-template-traefik
 (`devopsy @<server>:prod setup`, explained in the Setup section of its
 README), then your own projects.
 
-With project users, Traefik's labels are theirs to write, so a project
-user could route another project's domain. devopsy-template-traefik
-ships a check for them, which the deploy user's devopsy config names
-under `door: vets:` once Traefik is released and every project user has
-released on the label names it takes (its
+With project users, devopsy's door refuses any label of theirs that no
+check covers, so until one does, none of their `traefik.*` labels is
+taken. devopsy-template-traefik ships that check: name it under
+`door: vets:` in the deploy user's devopsy config once Traefik is
+released (its
 [docs/vet.md](https://github.com/hanoii/devopsy-template-traefik/blob/main/docs/vet.md)).
-Its jq comes from the base step.
+Its jq comes from the base step. List under `door: labels:` the
+prefixes of labels nothing on the server acts on, such as the
+`org.opencontainers.` metadata most images carry, which the door
+otherwise refuses too ([Project
+users](https://github.com/hanoii/devopsy-cli/blob/main/docs/project-users.md#shared-networks-roles-and-vets)).
 
 ## Reruns
 
