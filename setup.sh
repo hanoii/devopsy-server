@@ -781,10 +781,10 @@ step_base() {
     fi
   done
   apt-get update -q >/dev/null
-  # devopsy's tools (tar, flock, setsid, script, mkfifo, tail), ssh for a
-  # sync across servers, and what the steps here fetch with and run (jq
-  # for the deploy user's Docker client config, proxy_client).
-  apt_install tar util-linux bsdutils coreutils openssh-client ca-certificates curl unattended-upgrades jq
+  # devopsy's tools (tar, flock, setsid, mkfifo, tail), ssh for a sync
+  # across servers, and what the steps here fetch with and run (jq for the
+  # deploy user's Docker client config, proxy_client).
+  apt_install tar util-linux coreutils openssh-client ca-certificates curl unattended-upgrades jq
   # GNU's coreutils, which devopsy's scripts on the server expect (GNU
   # tail, mv -T), where Ubuntu may make Rust's uutils the default. The
   # two packages provide the essential coreutils and conflict, so apt

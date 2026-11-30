@@ -27,7 +27,7 @@ for f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
 done
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  tar util-linux bsdutils coreutils openssh-client ca-certificates curl jq unattended-upgrades
+  tar util-linux coreutils openssh-client ca-certificates curl jq unattended-upgrades
 # Ubuntu only: GNU's coreutils, in place of Rust's uutils
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   --allow-remove-essential coreutils-from-gnu coreutils-from-uutils-
