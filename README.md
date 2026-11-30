@@ -62,6 +62,17 @@ After that, release Traefik from a checkout of devopsy-template-traefik
 (`devopsy @<server>:prod setup`, explained in the Setup section of its
 README), then your own projects.
 
+With project users, devopsy's door refuses any label of theirs that no
+check covers, so until one does, none of their `traefik.*` labels is
+taken. devopsy-template-traefik ships that check: name it under
+`door: vets:` in the deploy user's devopsy config once Traefik is
+released (its
+[docs/vet.md](https://github.com/hanoii/devopsy-template-traefik/blob/main/docs/vet.md)).
+Its jq comes from the base step. Other labels of theirs that nothing on
+the server acts on, other than the image metadata the door takes as it
+is, go under `door: labels:` ([Project
+users](https://github.com/hanoii/devopsy-cli/blob/main/docs/project-users.md#shared-networks-roles-and-vets)).
+
 ## Reruns
 
 To upgrade or change a setting, run the same command again. Every step
