@@ -68,10 +68,9 @@ taken. devopsy-template-traefik ships that check: name it under
 `door: vets:` in the deploy user's devopsy config once Traefik is
 released (its
 [docs/vet.md](https://github.com/hanoii/devopsy-template-traefik/blob/main/docs/vet.md)).
-Its jq comes from the base step. List under `door: labels:` the
-prefixes of labels nothing on the server acts on, such as the
-`org.opencontainers.` metadata most images carry, which the door
-otherwise refuses too ([Project
+Its jq comes from the base step. Other labels of theirs that nothing on
+the server acts on, other than the image metadata the door takes as it
+is, go under `door: labels:` ([Project
 users](https://github.com/hanoii/devopsy-cli/blob/main/docs/project-users.md#shared-networks-roles-and-vets)).
 
 ## Reruns
