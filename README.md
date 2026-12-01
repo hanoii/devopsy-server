@@ -72,9 +72,9 @@ released (its
 Its jq comes from the base step. It ties a custom domain to a project by
 the project's id, which a project user added before devopsy gave ids
 lacks until `devopsy @devopsy@<server>: --project-users add <project>`
-runs for it again, as `--server-info` warns. Other labels of theirs that
-nothing on the server acts on, other than the image metadata the door
-takes as it is, go under `door: labels:` ([Project
+runs for it again. Other labels of theirs that nothing on the server
+acts on, other than the image metadata the door takes as it is, go
+under `door: labels:` ([Project
 users](https://github.com/hanoii/devopsy-cli/blob/main/docs/project-users.md#shared-networks-roles-and-vets)).
 
 ## Reruns
