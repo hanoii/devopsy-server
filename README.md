@@ -28,7 +28,8 @@ root](docs/xfs.md) has the steps for each.
 > Rather do it by hand? [Without the script](docs/without-the-script.md)
 > has the same steps, to run as root.
 
-As root on the server:
+As root on the server, which needs an ssh server (`openssh-server`) for
+devopsy to log in: cloud images have one, and `setup.sh` installs none.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/hanoii/devopsy-server/main/setup.sh | bash
@@ -115,7 +116,7 @@ curl -fsSL https://raw.githubusercontent.com/hanoii/devopsy-server/main/setup.sh
 | Step       | What it does |
 | ---------- | ------------ |
 | `proxy`    | Gives apt, Docker's daemon, the deploy user's containers and logins the proxy, or takes it out; nothing without one. |
-| `base`     | Installs the tools devopsy uses, ssh, curl, jq and unattended-upgrades, plus GNU coreutils on Ubuntu, and `sudo` and `acl` with project users on. |
+| `base`     | Installs the tools devopsy uses, the ssh client alone (`openssh-client`, no ssh server), curl, jq and unattended-upgrades, plus GNU coreutils on Ubuntu, and `sudo` and `acl` with project users on. |
 | `llmnr`    | Turns off LLMNR and multicast DNS in systemd-resolved, or back on. |
 | `kexec`    | Frees the memory reserved for kexec, from the next reboot ([Memory for kexec](docs/things-to-know.md#memory-for-kexec)). |
 | `swap`     | Creates, resizes or removes `/swapfile`. |
