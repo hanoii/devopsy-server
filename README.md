@@ -28,7 +28,8 @@ root](docs/xfs.md) has the steps for each.
 > Rather do it by hand? [Without the script](docs/without-the-script.md)
 > has the same steps, to run as root.
 
-As root on the server:
+As root on the server, which needs an ssh server (`openssh-server`) for
+devopsy to log in: cloud images have one, and `setup.sh` installs none.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/hanoii/devopsy-server/main/setup.sh | bash
@@ -68,9 +69,12 @@ taken. devopsy-template-traefik ships that check: name it under
 `door: vets:` in the deploy user's devopsy config once Traefik is
 released (its
 [docs/vet.md](https://github.com/hanoii/devopsy-template-traefik/blob/main/docs/vet.md)).
-Its jq comes from the base step. Other labels of theirs that nothing on
-the server acts on, other than the image metadata the door takes as it
-is, go under `door: labels:` ([Project
+Its jq comes from the base step. It ties a custom domain to a project by
+the project's id, which a project user added before devopsy gave ids
+lacks until `devopsy @devopsy@<server>: --project-users add <project>`
+runs for it again, as `--server-info` warns. Other labels of theirs that
+nothing on the server acts on, other than the image metadata the door
+takes as it is, go under `door: labels:` ([Project
 users](https://github.com/hanoii/devopsy-cli/blob/main/docs/project-users.md#shared-networks-roles-and-vets)).
 
 ## Reruns
@@ -115,7 +119,7 @@ curl -fsSL https://raw.githubusercontent.com/hanoii/devopsy-server/main/setup.sh
 | Step       | What it does |
 | ---------- | ------------ |
 | `proxy`    | Gives apt, Docker's daemon, the deploy user's containers and logins the proxy, or takes it out; nothing without one. |
-| `base`     | Installs the tools devopsy uses, ssh, curl, jq and unattended-upgrades, plus GNU coreutils on Ubuntu, and `sudo` and `acl` with project users on. |
+| `base`     | Installs the tools devopsy uses, the ssh client alone (`openssh-client`, no ssh server), curl, jq and unattended-upgrades, plus GNU coreutils on Ubuntu, and `sudo` and `acl` with project users on. |
 | `llmnr`    | Turns off LLMNR and multicast DNS in systemd-resolved, or back on. |
 | `kexec`    | Frees the memory reserved for kexec, from the next reboot ([Memory for kexec](docs/things-to-know.md#memory-for-kexec)). |
 | `swap`     | Creates, resizes or removes `/swapfile`. |
