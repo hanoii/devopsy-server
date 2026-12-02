@@ -221,6 +221,9 @@ test_one() {
   # No project users by default: neither their tools nor their setup.
   if grep -F -- '--project-users setup' "$out/$name.first"; then fail "the first run named --project-users setup without project users"; fi
   if x sh -c 'command -v sudo || command -v setfacl'; then fail "the first run installed sudo or acl without project users"; fi
+  # devopsy's tools, the activity log's chattr and logrotate among them.
+  x sh -c 'command -v tar && command -v flock && command -v setsid && command -v mkfifo && command -v chattr && command -v logrotate' >/dev/null ||
+    fail "the first run did not install devopsy's tools"
   rm -f "$out/$name.first"
   for f in /etc/docker/daemon.json /etc/sysctl.d/90-devopsy-net.conf; do
     if x test -e "$f"; then fail "setup.sh wrote $f, which is --server-setup's"; fi
