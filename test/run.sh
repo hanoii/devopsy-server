@@ -180,7 +180,7 @@ test_one() {
     printf "Host localhost\n  StrictHostKeyChecking accept-new\n" >/root/.ssh/config && chmod 600 /root/.ssh/config'
   case $base in
     debian:*)
-      x ss -Hltun 'sport = :5355' | grep -q . ||
+      x ss -Hltun 'sport = :5355' | grep . >/dev/null ||
         fail "LLMNR is not open before setup.sh: the check below would prove nothing"
       ;;
   esac
@@ -238,7 +238,7 @@ test_one() {
   fi
   x systemctl is-active --quiet docker || fail "Docker is not running"
   x docker info >/dev/null || fail "docker info failed"
-  x id -nG devopsy | grep -qw docker || fail "devopsy is not in the docker group"
+  x id -nG devopsy | grep -w docker >/dev/null || fail "devopsy is not in the docker group"
   x cmp -s /root/.ssh/authorized_keys /home/devopsy/.ssh/authorized_keys ||
     fail "root's keys were not copied to devopsy"
   x runuser -u devopsy -- devopsy --version >/dev/null || fail "devopsy does not run as devopsy"
@@ -314,7 +314,7 @@ test_one() {
   # the line).
   x sh -c 'command -v sudo && command -v visudo && command -v setfacl' >/dev/null ||
     fail "DEVOPSY_SERVER_PROJECT_USERS=on did not install sudo, visudo and setfacl"
-  tr -d '\r' <"$out/$name.third" | grep -A2 -F -- '--server-setup' | grep -qx 'devopsy-server: | $ devopsy @devopsy@<server>: --project-users setup' ||
+  tr -d '\r' <"$out/$name.third" | grep -A2 -F -- '--server-setup' | grep -x 'devopsy-server: | $ devopsy @devopsy@<server>: --project-users setup' >/dev/null ||
     fail "DEVOPSY_SERVER_PROJECT_USERS=on did not name --project-users setup after --server-setup"
   rm -f "$out/$name.third"
   if x test -e /etc/apt/sources.list.d/docker.list; then fail "the other list of Docker's repository is still there"; fi
@@ -437,7 +437,7 @@ proxy_set_and_none() {
   for v in "https_proxy=$p" "HTTPS_PROXY=$p" "no_proxy=$list" "NO_PROXY=$list"; do
     grep -qx "$v" <<<"$env" || fail "an SSH session has no $v: $(grep -i proxy <<<"$env")"
   done
-  x runuser -u devopsy -- docker run --rm busybox:1.37 env | grep -qx "HTTPS_PROXY=$p" || fail "a container of the deploy user's has no proxy"
+  x runuser -u devopsy -- docker run --rm busybox:1.37 env | grep -x "HTTPS_PROXY=$p" >/dev/null || fail "a container of the deploy user's has no proxy"
   # The daemon's proxy agrees with the setting: nothing said.
   # shellcheck disable=SC2016 # expanded in the container
   x env "${set[@]}" bash -c 'source <(sed "\$d" /src/setup.sh) && load_settings && docker_proxy_check' >"$log" 2>&1
@@ -765,7 +765,7 @@ llmnr_on_and_off() {
   grep -qF 'restarting systemd-resolved' "$out/$name.step" || fail "LLMNR on did not restart systemd-resolved"
   case $base in
     debian:*)
-      x ss -Hltun 'sport = :5355' | grep -q . || fail "LLMNR on did not answer LLMNR again"
+      x ss -Hltun 'sport = :5355' | grep . >/dev/null || fail "LLMNR on did not answer LLMNR again"
       ;;
   esac
   # Cut once the drop-in was renamed, before resolved restarted.
@@ -867,7 +867,7 @@ swap_resized() {
   [ "$(x bash -c 'source <(sed "\$d" /src/setup.sh) && saved_DEVOPSY_SERVER_USER=deply && check_setting DEVOPSY_SERVER_USER deploy && echo ok')" = ok ] ||
     fail "a saved deploy user that does not exist refused another"
   # shellcheck disable=SC2016 # expanded in the container
-  x bash -c 'source <(sed "\$d" /src/setup.sh) && saved_DEVOPSY_SERVER_USER=devopsy && check_setting DEVOPSY_SERVER_USER deploy' | grep -q 'this server.s deploy user' ||
+  x bash -c 'source <(sed "\$d" /src/setup.sh) && saved_DEVOPSY_SERVER_USER=devopsy && check_setting DEVOPSY_SERVER_USER deploy' | grep 'this server.s deploy user' >/dev/null ||
     fail "another deploy user than the one that exists was not refused"
 }
 
